@@ -976,6 +976,7 @@ export async function saveSettingsAction(formData: FormData) {
       currencySymbol: text(formData, "currencySymbol") || "$",
       lockTimeoutMinutes: num(formData, "lockTimeoutMinutes") ?? 5,
       receiptFooter: text(formData, "receiptFooter"),
+      whatsappReceiptsEnabled: formData.get("whatsappReceiptsEnabled") === "on",
     });
     redirectToPos("settings");
   } catch (error) {

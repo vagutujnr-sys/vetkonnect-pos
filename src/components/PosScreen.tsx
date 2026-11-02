@@ -89,6 +89,7 @@ export function PosScreen({
       currencySymbol: string;
       lockTimeoutMinutes: number;
       receiptFooter: string | null;
+      whatsappReceiptsEnabled: boolean;
     } | null;
   };
 }) {
@@ -111,6 +112,7 @@ export function PosScreen({
   const [online, setOnline] = useState(true);
   const [saleError, setSaleError] = useState("");
   const [saleMessage, setSaleMessage] = useState("");
+  const [saleRecordLink, setSaleRecordLink] = useState("");
   const [receiptLink, setReceiptLink] = useState("");
   const [savingSale, setSavingSale] = useState(false);
 
@@ -182,6 +184,7 @@ export function PosScreen({
   async function checkout() {
     if (!online) {
       setSaleError("A connection is required to save this sale online.");
+      setCartDrawerOpen(true);
       return;
     }
     if (!Number.isFinite(Number(received)) || Number(received) < total) {
@@ -191,11 +194,19 @@ export function PosScreen({
     }
     setSaleError("");
     setSaleMessage("");
+    setSaleRecordLink("");
     setReceiptLink("");
-    const printWindow = window.open("about:blank", "_blank");
-    setSavingSale(true);
+    const paymentAmount = Number(received);
+    let printWindow: Window | null = null;
     try {
-      const result = await checkoutAction({
+      printWindow = window.open("about:blank", "_blank");
+    } catch {
+      printWindow = null;
+    }
+    setSavingSale(true);
+    let result: Awaited<ReturnType<typeof checkoutAction>>;
+    try {
+      result = await checkoutAction({
         ownerId: ownerId || undefined,
         patientId: patientId || undefined,
         method,
@@ -210,27 +221,40 @@ export function PosScreen({
           unitPrice: line.itemType === "CUSTOM" ? line.price : undefined,
         })),
       });
-      if (!result.ok) {
-        printWindow?.close();
-        setSaleError(result.error);
-        return;
-      }
-      const receiptUrl = `/receipts/${result.saleId}?auto=1`;
-      if (printWindow && !printWindow.closed) printWindow.location.href = receiptUrl;
-      else setReceiptLink(`/receipts/${result.saleId}`);
-      setSaleMessage(`Sale saved online · ${result.receiptNumber}. Receipt opened for printing.`);
-      setCart([]);
-      setReceived("");
-      setReference("");
-      setPatientId("");
-      setOwnerId("");
-      setCartDrawerOpen(false);
     } catch (checkoutError) {
       printWindow?.close();
       setSaleError(checkoutError instanceof Error ? checkoutError.message : "Could not save this sale online.");
-    } finally {
       setSavingSale(false);
+      return;
     }
+    setSavingSale(false);
+    if (!result.ok) {
+      printWindow?.close();
+      setSaleError(result.error);
+      return;
+    }
+
+    const receiptUrl = `/receipts/${result.saleId}?auto=1`;
+    setSaleMessage(
+      `${formatMoney(paymentAmount, symbol)} ${method === "Cash" ? "received" : "paid"} via ${method} recorded for ${result.receiptNumber}.`,
+    );
+    setSaleRecordLink(`/sales/${result.saleId}`);
+    setCart([]);
+    setReceived("");
+    setReference("");
+    setPatientId("");
+    setOwnerId("");
+    setCartDrawerOpen(true);
+    let receiptOpened = false;
+    try {
+      if (printWindow && !printWindow.closed) {
+        printWindow.location.href = receiptUrl;
+        receiptOpened = true;
+      }
+    } catch {
+      printWindow?.close();
+    }
+    if (!receiptOpened) setReceiptLink(`/receipts/${result.saleId}`);
   }
 
   function changeQty(key: string, next: number) {
@@ -241,6 +265,9 @@ export function PosScreen({
       return;
     }
     setError("");
+    setSaleError("");
+    setSaleMessage("");
+    setSaleRecordLink("");
     setCart((lines) => {
       if (next <= 0) return lines.filter((row) => row.key !== key);
       return lines.map((row) => (row.key === key ? { ...row, quantity: next } : row));
@@ -249,6 +276,9 @@ export function PosScreen({
 
   function add(item: Item) {
     setError("");
+    setSaleError("");
+    setSaleMessage("");
+    setSaleRecordLink("");
     if (item.itemType === "MEDICATION") {
       const batch = item.batches?.find((row) => !row.expired && row.onHand > 0);
       if (!batch) {
@@ -319,6 +349,9 @@ export function PosScreen({
       return;
     }
     setError("");
+    setSaleError("");
+    setSaleMessage("");
+    setSaleRecordLink("");
     setCart((lines) => [
       ...lines,
       {
@@ -396,8 +429,6 @@ export function PosScreen({
 
       {error ? <p className="banner danger pos-error">{error}</p> : null}
       {!online ? <p className="banner pos-error">Offline · sales must be saved online. Reconnect before taking payment.</p> : null}
-      {saleError ? <p className="banner danger pos-error" role="alert">{saleError}</p> : null}
-      {saleMessage ? <p className="banner ok pos-error" role="status">{saleMessage}</p> : null}
       {receiptLink ? <p className="banner ok pos-error" role="status">Sale saved. <Link href={receiptLink} target="_blank">Print receipt</Link></p> : null}
 
       <div className="pos-workspace">
@@ -441,9 +472,7 @@ export function PosScreen({
               <ChevronDown className="pos-cart-chevron" size={19} aria-hidden="true" />
             </button>
           </header>
-          <div id="pos-cart-details" className={`pos-cart-details${cartDrawerOpen ? " open" : ""}`} onClick={(event) => {
-            if (event.target === event.currentTarget) setCartDrawerOpen(false);
-          }}>
+          <div id="pos-cart-details" className={`pos-cart-details${cartDrawerOpen ? " open" : ""}`}>
             <div className="pos-cart-details-panel">
               <header className="pos-mobile-drawer-head">
                 <h2>Order details</h2>
@@ -512,10 +541,17 @@ export function PosScreen({
             <div className="pos-cart-summary">
               <div className="totals"><span>Total</span><span>{formatMoney(total, symbol)}</span></div>
             </div>
+            {saleError ? <p className="pos-cart-error" role="alert">{saleError}</p> : null}
+            {saleMessage ? (
+              <p className="pos-cart-success" role="status">
+                {saleMessage}{" "}
+                {saleRecordLink ? <Link href={saleRecordLink}>View transaction / reprint receipt</Link> : null}
+              </p>
+            ) : null}
             <div className="pos-checkout-actions">
-              <button className="pos-clear" type="button" title="Clear order" aria-label="Clear order" disabled={!cart.length} onClick={() => setCart([])}><span>Clear</span></button>
+              <button className="pos-clear" type="button" title="Clear order" aria-label="Clear order" disabled={!cart.length} onClick={() => { setSaleMessage(""); setSaleRecordLink(""); setCart([]); }}><span>Clear</span></button>
               <button className="btn btn-primary" type="button" disabled={savingSale || !online || !cart.length} onClick={() => void checkout()}>
-                {savingSale ? "Saving…" : `Pay ${formatMoney(total, symbol)}`}
+                {savingSale ? "Saving…" : `Record payment · ${formatMoney(total, symbol)}`}
               </button>
             </div>
           </div>

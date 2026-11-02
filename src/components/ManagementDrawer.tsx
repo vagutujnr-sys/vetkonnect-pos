@@ -60,6 +60,7 @@ type Settings = {
   currencySymbol: string;
   lockTimeoutMinutes: number;
   receiptFooter: string | null;
+  whatsappReceiptsEnabled: boolean;
 };
 type Section = "stock" | "patients" | "users" | "settings" | "categories";
 
@@ -437,10 +438,13 @@ export function ManagementDrawer({
                     <label className="field"><span>Currency</span><input name="currencySymbol" defaultValue={settings.currencySymbol} /></label>
                     <label className="field"><span>Lock after (min)</span><input name="lockTimeoutMinutes" type="number" min="1" max="60" defaultValue={settings.lockTimeoutMinutes} /></label>
                   </div>
-                  <section className="whatsapp-receipt-status" aria-label="WhatsApp receipting status">
-                    <strong>WhatsApp Receipting</strong>
-                    <span>Pending VetKonnect Integration</span>
-                  </section>
+                  <label className="management-checkbox whatsapp-receipt-setting">
+                    <input type="checkbox" name="whatsappReceiptsEnabled" defaultChecked={settings.whatsappReceiptsEnabled} />
+                    <span>
+                      <strong>Enable WhatsApp receipts</strong>
+                      <small>Receipt sending will be available after WhatsApp API integration is set up.</small>
+                    </span>
+                  </label>
                   <label className="field"><span>Receipt footer</span><textarea name="receiptFooter" defaultValue={settings.receiptFooter ?? ""} /></label>
                   <button className="btn btn-primary" type="submit">Save settings</button>
                 </form>

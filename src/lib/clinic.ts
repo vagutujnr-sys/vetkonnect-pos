@@ -15,6 +15,7 @@ type ClinicSettingsRow = {
   taxRate: number;
   lockTimeoutMinutes: number;
   receiptFooter: string | null;
+  whatsappReceiptsEnabled: boolean;
   updatedAt: Date;
 };
 

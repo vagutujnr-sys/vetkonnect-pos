@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, MessageCircle } from "lucide-react";
 import { notFound } from "next/navigation";
 import { PrintButton } from "@/components/PrintButton";
 import { formatDateTime } from "@/lib/dates";
@@ -54,13 +54,24 @@ export default async function ReceiptPage({
       <div className="receipt-actions no-print">
         <Link className="btn btn-quiet" href="/pos"><ArrowLeft size={18} aria-hidden="true" />Back to POS</Link>
         <PrintButton kind="receipt" entityId={sale.id} auto={query.auto === "1"} />
+        {settings?.whatsappReceiptsEnabled ? (
+          <button
+            className="whatsapp-receipt-button"
+            type="button"
+            disabled
+            title="WhatsApp sending will be available after API integration is set up."
+          >
+            <MessageCircle size={15} aria-hidden="true" />
+            WhatsApp
+          </button>
+        ) : null}
         <Link className="receipt-format-link" href={a4 ? `/receipts/${sale.id}` : `/receipts/${sale.id}?format=a4`}>{a4 ? "Thermal receipt" : "A4 receipt"}</Link>
         {!a4 ? <p className="receipt-printer-hint">Choose your paired 58 mm printer in the device print dialog.</p> : null}
       </div>
       <article className={a4 ? "receipt a4" : "receipt"}>
-        <img src="/logo.png" alt="" style={{ width: 88, display: "block", margin: "0 auto 8px" }} />
-        <h1 className="center" style={{ fontSize: a4 ? "1.4rem" : "1rem" }}>{settings?.clinicName}</h1>
-        <p className="center">{settings?.address}{settings?.phone ? ` · ${settings.phone}` : ""}</p>
+        <img className="receipt-logo" src="/logo.png" alt="" />
+        <h1 className="center receipt-clinic-name" style={{ fontSize: a4 ? "1.4rem" : "1rem" }}>{settings?.clinicName}</h1>
+        <p className="center receipt-address">{settings?.address}{settings?.phone ? ` · ${settings.phone}` : ""}</p>
         <p>{sale.receiptNumber}<br />{formatDateTime(sale.createdAt)}</p>
         {owner || patientRow ? <p>{owner ? <>Client: {owner.fullName}</> : null}{patientRow ? <><br />Patient: {patientRow.name}</> : null}</p> : null}
         <hr />

@@ -144,6 +144,13 @@ export default async function AdminSection({
             <label className="field"><span>Currency symbol</span><input name="currencySymbol" defaultValue={settings.currencySymbol} /></label>
             <label className="field"><span>Lock after minutes</span><input name="lockTimeoutMinutes" defaultValue={settings.lockTimeoutMinutes} /></label>
           </div>
+          <label className="management-checkbox whatsapp-receipt-setting">
+            <input type="checkbox" name="whatsappReceiptsEnabled" defaultChecked={settings.whatsappReceiptsEnabled} />
+            <span>
+              <strong>Enable WhatsApp receipts</strong>
+              <small>Receipt sending will be available after WhatsApp API integration is set up.</small>
+            </span>
+          </label>
           <label className="field"><span>Receipt footer</span><textarea name="receiptFooter" defaultValue={settings.receiptFooter ?? ""} /></label>
           <button className="btn btn-primary" type="submit">Save settings</button>
         </form>

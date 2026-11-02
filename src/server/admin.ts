@@ -12,7 +12,7 @@ async function ensureInventoryCategory(actor: Actor, rawName: string) {
   const name = rawName.trim();
   if (!name) throw new Error("Choose a stock category.");
   const { error } = await supabaseAdmin().from("inventory_categories").insert(toDatabase({
-    id: id(), ...org(actor), name,
+    id: id(), organizationId: actor.organizationId, name,
   }) as never);
   if (error?.code === "23505") return;
   throwDatabaseError(error);
@@ -85,6 +85,7 @@ export async function saveSettings(
     currencySymbol: string;
     lockTimeoutMinutes: number;
     receiptFooter?: string;
+    whatsappReceiptsEnabled: boolean;
   },
 ) {
   if (actor.role !== "SUPER_ADMIN") throw new Error("Only Super Admin can change clinic settings.");
@@ -97,6 +98,7 @@ export async function saveSettings(
     currencySymbol: input.currencySymbol.trim() || "$",
     lockTimeoutMinutes: Math.min(60, Math.max(1, input.lockTimeoutMinutes || 5)),
     receiptFooter: input.receiptFooter?.trim() || null,
+    whatsappReceiptsEnabled: input.whatsappReceiptsEnabled,
   };
   const { data, error } = await supabaseAdmin().from("clinic_settings").update(toDatabase(values) as never)
     .eq("organization_id", actor.organizationId).select("*").single();
@@ -217,7 +219,7 @@ export async function saveInventoryCategory(actor: Actor, rawName: string) {
   const name = rawName.trim();
   if (name.length < 2 || name.length > 40) throw new Error("Category names must be between 2 and 40 characters.");
   const { data, error } = await supabaseAdmin().from("inventory_categories").insert(toDatabase({
-    id: id(), ...org(actor), name,
+    id: id(), organizationId: actor.organizationId, name,
   }) as never).select("id,name").single();
   if (error?.code === "23505") throw new Error("That category already exists.");
   throwDatabaseError(error);
