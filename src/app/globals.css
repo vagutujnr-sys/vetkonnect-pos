@@ -406,8 +406,32 @@ table.data th { font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppe
   font-size: 0.88rem;
 }
 .side a.active, .side a:hover { background: rgba(255, 255, 255, 0.08); color: white; }
+.side a.nav-printer { display: flex; align-items: center; gap: 8px; }
 .side .group { margin: 14px 10px 6px; font-size: 0.68rem; letter-spacing: 0.06em; text-transform: uppercase; color: #9ec7ab; }
 .admin-main { padding: 20px; background: var(--bg); }
+.printer-setup { display: grid; gap: 12px; }
+.printer-section { padding: 16px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); }
+.printer-section h2 { margin: 0 0 6px; }
+.printer-section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.printer-status { display: inline-flex; flex: none; align-items: center; gap: 7px; padding: 6px 10px; border-radius: 999px; background: var(--danger-bg); color: var(--danger); font-size: 0.78rem; font-weight: 700; }
+.printer-status i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.printer-status.is-connected { background: var(--brand-soft); color: var(--brand-dark); }
+.printer-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 18px; margin: 10px 0; }
+.printer-details > div { min-width: 0; }
+.printer-details dt { color: var(--muted); font-size: 0.72rem; }
+.printer-details dd { margin: 1px 0 0; overflow-wrap: anywhere; font-size: 0.86rem; font-weight: 650; }
+.printer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
+.printer-check { align-items: flex-start; margin: 8px 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: white; }
+.printer-check input { flex: none; margin-top: 2px; }
+.printer-check > span { display: flex; flex-direction: column; gap: 3px; }
+.printer-check strong { color: var(--ink); }
+.printer-check small { color: var(--muted); font-size: 0.74rem; font-weight: 400; }
+.printer-diagnostics summary { cursor: pointer; font-weight: 700; }
+.printer-service-list { max-height: 260px; overflow: auto; padding-left: 20px; font-size: 0.78rem; overflow-wrap: anywhere; }
+.printer-saved { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--muted); font-size: 0.78rem; }
+.pos-patient-note-sheet { max-height: calc(100dvh - 24px); overflow-y: auto; overscroll-behavior: contain; }
+.pos-patient-note-sheet .row-meta { margin: 2px 0 0; font-weight: 400; }
+.pos-patient-note-sheet h3 { margin: 18px 0 10px; font-size: 0.92rem; }
 .doc { width: min(800px, 100%); margin: 0 auto; background: white; color: black; padding: 28px; }
 .receipt {
   page: thermal-receipt;
@@ -565,6 +589,20 @@ table.data th { font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppe
   scrollbar-color: #c8d5c9 transparent;
   scrollbar-width: thin;
 }
+.management-account {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--line);
+  background: #fbfcf9;
+}
+.management-account-copy { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.management-account-copy span { color: var(--muted); font-size: 0.72rem; }
+.management-account-copy strong { overflow: hidden; font-size: 0.88rem; text-overflow: ellipsis; white-space: nowrap; }
+.management-account form { flex: none; }
+.management-account .btn { min-height: 42px; white-space: nowrap; }
 .management-content > section > .management-subtabs:first-child { margin-top: 0; }
 .management-content h3 { margin: 0 0 12px; font-size: 1rem; }
 .management-subtabs {
@@ -704,6 +742,23 @@ a.management-row:hover { background: #f6faf5; }
 }
 .management-form .grid-2 { gap: 10px; }
 .management-form .btn { width: 100%; min-height: 44px; margin-top: 2px; }
+.kennel-section-title { margin: 18px 0 10px; color: var(--ink); font-size: 0.9rem; }
+.kennel-stay-form { display: grid; gap: 9px; padding: 14px; border-bottom: 1px solid #eeece6; }
+.kennel-stay-form:last-child { border-bottom: 0; }
+.kennel-stay-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.kennel-stay-heading > span:first-child { display: grid; min-width: 0; gap: 3px; }
+.kennel-stay-heading strong { overflow: hidden; font-size: 0.86rem; text-overflow: ellipsis; white-space: nowrap; }
+.kennel-stay-heading small, .kennel-stay-meta { color: var(--muted); font-size: 0.74rem; }
+.kennel-stay-active { flex: none; padding: 4px 8px; border-radius: 999px; background: var(--brand-soft); color: var(--brand-dark); font-size: 0.68rem; font-weight: 750; }
+.kennel-stay-notes, .kennel-stay-history p { margin: 0; color: var(--ink); font-size: 0.8rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.kennel-stay-form .field { display: grid; gap: 5px; margin: 0; }
+.kennel-stay-form .field span { color: #667168; font-size: 0.75rem; }
+.kennel-stay-form textarea { min-height: 56px; padding: 9px; border: 1px solid #dddeda; border-radius: 7px; background: white; font: inherit; font-size: 0.82rem; }
+.kennel-stay-form .btn { min-height: 42px; }
+.kennel-stay-history { display: grid; gap: 3px; padding: 12px 14px; border-bottom: 1px solid #eeece6; }
+.kennel-stay-history:last-child { border-bottom: 0; }
+.kennel-stay-history > strong { font-size: 0.84rem; }
+.kennel-stay-history > small { color: var(--muted); font-size: 0.72rem; }
 .management-inline-error, .management-inline-success {
   margin: 0;
   padding: 10px 12px;
@@ -1061,6 +1116,7 @@ a.management-row:hover { background: #f6faf5; }
   .management-quicklinks { gap: 7px; padding: 9px 16px; }
   .management-quicklinks a { min-height: 30px; padding: 0 10px; font-size: 0.71rem; }
   .management-content { padding: 16px 16px max(24px, env(safe-area-inset-bottom)); }
+  .management-account { padding: 12px 16px max(12px, env(safe-area-inset-bottom)); }
   .management-form { padding: 14px; }
   .category-add-form { grid-template-columns: 1fr; }
   .category-add-form .btn { width: 100%; }

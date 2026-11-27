@@ -32,6 +32,7 @@ type Tables = Record<
   | "payments"
   | "payment_methods"
   | "timeline_events"
+  | "kennel_stays"
   | "audio_notes"
   | "notifications"
   | "audit_logs"
@@ -40,7 +41,8 @@ type Tables = Record<
   | "clinic_settings"
   | "printer_configs"
   | "subscription_payments"
-  | "subscription_vouchers",
+  | "subscription_vouchers"
+  | "linked_practices",
   SupabaseTable
 >;
 

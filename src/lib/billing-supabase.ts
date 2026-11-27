@@ -32,6 +32,8 @@ type BillingDatabase = {
         logo_url: string;
         paynow_poll_url: string | null;
         payment_method: string;
+        parent_organization_id: string | null;
+        parent_user_id: string | null;
         status: string;
         created_at: string;
         completed_at: string | null;
@@ -72,6 +74,13 @@ type BillingDatabase = {
         redeemed_at: string | null;
         redeemed_by_organization_id: string | null;
         created_by_user_id: string;
+        created_at: string;
+      }>;
+      linked_practices: BillingTable<{
+        owner_user_id: string;
+        owner_organization_id: string;
+        practice_organization_id: string;
+        practice_user_id: string;
         created_at: string;
       }>;
       users: BillingTable<{

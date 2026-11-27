@@ -22,6 +22,8 @@ export async function getRegistrationIntent(id: string) {
     paynowPollUrl: string | null;
     paymentMethod: string;
     status: string;
+    parentOrganizationId: string | null;
+    parentUserId: string | null;
   }>(data) : null;
 }
 
@@ -36,6 +38,8 @@ export async function createRegistrationIntent(intent: {
   pinHash: string;
   logoUrl: string;
   paymentMethod: string;
+  parentOrganizationId?: string;
+  parentUserId?: string;
 }) {
   const { error } = await billingSupabaseAdmin().from("registration_intents").insert({
     id: intent.id,
@@ -48,6 +52,8 @@ export async function createRegistrationIntent(intent: {
     pin_hash: intent.pinHash,
     logo_url: intent.logoUrl,
     payment_method: intent.paymentMethod,
+    parent_organization_id: intent.parentOrganizationId ?? null,
+    parent_user_id: intent.parentUserId ?? null,
   });
   throwDatabaseError(error);
 }

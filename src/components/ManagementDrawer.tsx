@@ -4,9 +4,16 @@ import Link from "next/link";
 import { useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Boxes, PawPrint, Plus, Settings, Tags, Trash2, UsersRound, X } from "lucide-react";
-import { addInventoryCategoryAction, removeInventoryCategoryAction } from "@/server/actions";
+import {
+  addInventoryCategoryAction,
+  checkInKennelPatientAction,
+  checkOutKennelPatientAction,
+  removeInventoryCategoryAction,
+  signOut,
+} from "@/server/actions";
 import { SEXES, SPECIES } from "@/lib/constants";
 import { formatMoney } from "@/lib/money";
+import { formatDateTime } from "@/lib/dates";
 import { IntegrationIdField } from "./IntegrationIdField";
 import {
   createPatientAction,
@@ -45,6 +52,19 @@ type PosItem = {
 };
 
 type Patient = { id: string; name: string; label: string };
+type KennelStay = {
+  id: string;
+  patientId: string;
+  patientName: string;
+  patientNumber: string;
+  kennelName: string | null;
+  admissionNotes: string | null;
+  checkedInAt: Date;
+  checkedInByName: string;
+  dischargeNotes: string | null;
+  checkedOutAt: Date | null;
+  checkedOutByName: string | null;
+};
 type Owner = { id: string; fullName: string; mobile: string | null };
 type Staff = { id: string; name: string; role: string; active: boolean };
 type Supplier = { id: string; name: string };
@@ -75,10 +95,12 @@ export function ManagementDrawer({
   subscription,
   items,
   patients,
+  kennelStays,
   owners,
   staff,
   suppliers,
   settings,
+  userName,
   error,
   saved,
 }: {
@@ -92,10 +114,12 @@ export function ManagementDrawer({
   subscription: Subscription;
   items: PosItem[];
   patients: Patient[];
+  kennelStays: KennelStay[];
   owners: Owner[];
   staff: Staff[];
   suppliers: Supplier[];
   settings: Settings | null;
+  userName: string;
   error?: string;
   saved?: boolean;
 }) {
@@ -159,6 +183,7 @@ export function ManagementDrawer({
         <nav className="management-quicklinks" aria-label="Practice overview">
           <Link href="/reports?type=daily">Daily sales</Link>
           <Link href="/owners">Clients</Link>
+          {canManage ? <Link href="/admin/practices">Linked practices</Link> : null}
         </nav>
         <div className="management-content">
           {error ? <p className="banner danger">{error}</p> : null}
@@ -365,6 +390,51 @@ export function ManagementDrawer({
 
           {section === "patients" ? (
             <section>
+              <h3 className="kennel-section-title">Current kennel stays</h3>
+              <div className="management-list">
+                {kennelStays.filter((stay) => !stay.checkedOutAt).map((stay) => (
+                  <form action={checkOutKennelPatientAction} className="kennel-stay-form" key={stay.id}>
+                    <input type="hidden" name="stayId" value={stay.id} />
+                    <div className="kennel-stay-heading">
+                      <span><strong>{stay.patientName}</strong><small>{stay.patientNumber}{stay.kennelName ? ` · ${stay.kennelName}` : ""}</small></span>
+                      <span className="kennel-stay-active">Checked in</span>
+                    </div>
+                    <small className="kennel-stay-meta">Since {formatDateTime(stay.checkedInAt)} · {stay.checkedInByName}</small>
+                    {stay.admissionNotes ? <p className="kennel-stay-notes">{stay.admissionNotes}</p> : null}
+                    <label className="field"><span>Discharge notes (optional)</span><textarea name="dischargeNotes" rows={2} maxLength={2000} /></label>
+                    <button className="btn btn-primary" type="submit">Check out patient</button>
+                  </form>
+                ))}
+                {!kennelStays.some((stay) => !stay.checkedOutAt) ? <p className="management-empty">No patients are currently checked into the kennel.</p> : null}
+              </div>
+              <details className="management-form-disclosure">
+                <summary>Check in a patient</summary>
+                <form action={checkInKennelPatientAction} className="management-form">
+                  <label className="field"><span>Patient</span><select name="patientId" defaultValue="" required>
+                    <option value="" disabled>Select patient</option>
+                    {patients.map((patient) => <option key={patient.id} value={patient.id}>{patient.label}</option>)}
+                  </select></label>
+                  <label className="field"><span>Kennel / cage (optional)</span><input name="kennelName" maxLength={100} /></label>
+                  <label className="field"><span>Admission notes (optional)</span><textarea name="admissionNotes" rows={3} maxLength={2000} /></label>
+                  <button className="btn btn-primary" type="submit" disabled={!patients.length}>Check in patient</button>
+                </form>
+              </details>
+              {kennelStays.some((stay) => stay.checkedOutAt) ? (
+                <details className="management-form-disclosure">
+                  <summary>Recent kennel discharges</summary>
+                  <div className="management-list">
+                    {kennelStays.filter((stay) => stay.checkedOutAt).slice(0, 10).map((stay) => (
+                      <div className="kennel-stay-history" key={stay.id}>
+                        <strong>{stay.patientName}</strong>
+                        <small>{stay.patientNumber}{stay.kennelName ? ` · ${stay.kennelName}` : ""}</small>
+                        <small>{formatDateTime(stay.checkedInAt)} – {formatDateTime(stay.checkedOutAt)} · {stay.checkedOutByName ?? "Practice staff"}</small>
+                        {stay.dischargeNotes ? <p>{stay.dischargeNotes}</p> : null}
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              ) : null}
+              <h3 className="kennel-section-title">Patient directory</h3>
               <label className="field"><span>Search patients</span><input value={patientQuery} onChange={(event) => setPatientQuery(event.target.value)} placeholder="Name, owner or patient number" /></label>
               <div className="management-list">
                 {filteredPatients.map((patient) => <a className="management-row" href={`/patients/${patient.id}`} key={patient.id}><span><strong>{patient.name}</strong><small>{patient.label}</small></span><b>View</b></a>)}
@@ -509,6 +579,15 @@ export function ManagementDrawer({
             </section>
           ) : null}
         </div>
+        <footer className="management-account">
+          <div className="management-account-copy">
+            <span>Signed in as</span>
+            <strong>{userName}</strong>
+          </div>
+          <form action={signOut}>
+            <button type="submit" className="btn btn-quiet">Sign out / switch user</button>
+          </form>
+        </footer>
       </aside>
     </div>
   );

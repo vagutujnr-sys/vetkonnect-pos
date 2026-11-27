@@ -37,6 +37,7 @@ import {
   recordExternalVaccination,
   removeVisitMedication,
   savePatientPhoto,
+  savePatientPosNote,
   saveVisit,
   setVisitServices,
   updateOwner,
@@ -44,8 +45,10 @@ import {
 } from "./clinical";
 import { commitSale, refundSale } from "./commerce";
 import { adjustStock, receiveMedication, receiveProduct } from "./inventory";
+import { checkInKennelPatient, checkOutKennelPatient } from "./kennel";
 import { checkSupabaseConnection } from "./sync";
 import { appUrl } from "@/lib/app-url";
+import { tenantUrl } from "@/lib/tenant-url";
 import { getPaynow } from "@/lib/paynow";
 import { hashVoucherCode, isValidVoucherCode, normalizeVoucherCode } from "@/lib/vouchers";
 import { removeClinicLogo, uploadClinicLogo, uploadPatientPhoto } from "@/lib/supabase-storage";
@@ -321,6 +324,196 @@ export async function registerPracticeAction(formData: FormData) {
   }
 }
 
+export async function addLinkedPracticeAction(formData: FormData) {
+  const session = await getSession();
+  if (!session || session.role !== "SUPER_ADMIN") throw new Error("Super Admin access required.");
+
+  const { data: adminData, error: adminError } = await supabaseAdmin().from("users")
+    .select("id,name,organization_id,branch_id,email,pin_hash,role,active")
+    .eq("id", session.id).eq("organization_id", session.organizationId).maybeSingle();
+  throwDatabaseError(adminError);
+  const admin = adminData ? fromDatabase<{
+    id: string;
+    name: string;
+    organizationId: string;
+    branchId: string;
+    email: string | null;
+    pinHash: string;
+    role: string;
+    active: boolean;
+  }>(adminData) : null;
+  if (!admin?.active || admin.role !== "SUPER_ADMIN" || !admin.email) {
+    throw new Error("An active Super Admin with an email address is required.");
+  }
+
+  const { data: organizationData, error: organizationError } = await supabaseAdmin().from("organizations")
+    .select("id,slug,name,logo_url,status")
+    .eq("id", session.organizationId).maybeSingle();
+  throwDatabaseError(organizationError);
+  const organization = organizationData ? fromDatabase<{
+    id: string;
+    slug: string;
+    name: string;
+    logoUrl: string | null;
+    status: string;
+  }>(organizationData) : null;
+  if (!organization || organization.status !== "ACTIVE") throw new Error("The current practice is not active.");
+
+  const name = text(formData, "practiceName");
+  const phone = text(formData, "phone");
+  const address = text(formData, "address");
+  const paymentMethod = text(formData, "paymentMethod");
+  const voucherCode = normalizeVoucherCode(text(formData, "voucherCode"));
+  const fail = (message: string): never => redirect(`/admin/practices?error=${encodeURIComponent(message)}`);
+  if (name.length < 2 || phone.length < 5 || address.length < 5) {
+    fail("Enter a practice name, phone number, and address.");
+  }
+  if (!["PAYNOW", "VOUCHER"].includes(paymentMethod)) fail("Choose a valid payment method.");
+  if (paymentMethod === "VOUCHER" && !isValidVoucherCode(voucherCode)) fail("Enter a valid subscription voucher code.");
+  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    fail("Online registration is not configured yet.");
+  }
+  if (paymentMethod === "PAYNOW" && (!process.env.PAYNOW_INTEGRATION_ID || !process.env.PAYNOW_INTEGRATION_KEY)) {
+    fail("Paynow is not configured yet.");
+  }
+
+  const slugBase = name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 45).replace(/-$/g, "");
+  if (!slugBase) fail("Enter a valid practice name.");
+  let slug = slugBase;
+  let availableSlug = false;
+  for (let suffix = 1; suffix <= 100; suffix += 1) {
+    slug = suffix === 1 ? slugBase : `${slugBase}-${suffix}`;
+    const [{ data: existingOrganization, error: existingOrganizationError }, { data: existingIntent, error: existingIntentError }] = await Promise.all([
+      supabaseAdmin().from("organizations").select("id").eq("slug", slug).maybeSingle(),
+      billingSupabaseAdmin().from("registration_intents").select("id").eq("slug", slug).maybeSingle(),
+    ]);
+    throwDatabaseError(existingOrganizationError);
+    throwDatabaseError(existingIntentError);
+    if (!existingOrganization && !existingIntent) {
+      availableSlug = true;
+      break;
+    }
+  }
+  if (!availableSlug) fail("Could not reserve a practice URL.");
+
+  const intentId = id();
+  try {
+    await createRegistrationIntent({
+      id: intentId,
+      slug,
+      practiceName: name,
+      adminName: admin.name,
+      email: admin.email,
+      phone,
+      address,
+      pinHash: admin.pinHash,
+      logoUrl: organization.logoUrl ?? "/vetkonnect-logo.png",
+      paymentMethod,
+      parentOrganizationId: organization.id,
+      parentUserId: admin.id,
+    });
+    if (paymentMethod === "VOUCHER") {
+      const completed = await completePracticeRegistration({
+        intentId,
+        paymentMethod: "VOUCHER",
+        codeHash: hashVoucherCode(voucherCode),
+      });
+      if (!completed) {
+        await deleteRegistrationIntent(intentId);
+        fail("That voucher is invalid, revoked, or already used.");
+      }
+      redirect(`/register/success?reference=${encodeURIComponent(intentId)}`);
+    }
+
+    const paynow = getPaynow(`${appUrl()}/register/success?reference=${encodeURIComponent(intentId)}`);
+    const payment = paynow.createPayment(intentId, admin.email);
+    payment.add("VetKonnect P.O.S & Management monthly subscription", 5);
+    const response = await paynow.send(payment);
+    if (!response?.success || !response.redirectUrl || !response.pollUrl) {
+      throw new Error(String(response?.error || "Paynow did not return a payment link."));
+    }
+    await updateRegistrationIntentPollUrl(intentId, String(response.pollUrl));
+    redirect(String(response.redirectUrl));
+  } catch (error) {
+    bubble(error);
+    await deleteRegistrationIntent(intentId);
+    redirect("/admin/practices?error=Could%20not%20start%20secure%20checkout.%20Please%20try%20again.");
+  }
+}
+
+export async function switchLinkedPracticeAction(formData: FormData) {
+  const session = await getSession();
+  if (!session || session.role !== "SUPER_ADMIN") throw new Error("Super Admin access required.");
+  const { data: currentUserData, error: currentUserError } = await supabaseAdmin().from("users")
+    .select("id,role,active")
+    .eq("id", session.id).eq("organization_id", session.organizationId).maybeSingle();
+  throwDatabaseError(currentUserError);
+  if (!currentUserData?.active || currentUserData.role !== "SUPER_ADMIN") {
+    throw new Error("An active Super Admin account is required.");
+  }
+  const direction = text(formData, "direction");
+  let targetUserId: string;
+  let targetOrganizationId: string;
+  if (direction === "linked") {
+    const practiceOrganizationId = text(formData, "practiceOrganizationId");
+    const { data, error } = await billingSupabaseAdmin().from("linked_practices")
+      .select("practice_user_id,practice_organization_id")
+      .eq("owner_user_id", session.id)
+      .eq("owner_organization_id", session.organizationId)
+      .eq("practice_organization_id", practiceOrganizationId)
+      .maybeSingle();
+    throwDatabaseError(error);
+    if (!data) throw new Error("You do not have access to that practice.");
+    targetUserId = data.practice_user_id;
+    targetOrganizationId = data.practice_organization_id;
+  } else if (direction === "owner") {
+    const { data, error } = await billingSupabaseAdmin().from("linked_practices")
+      .select("owner_user_id,owner_organization_id")
+      .eq("practice_user_id", session.id)
+      .eq("practice_organization_id", session.organizationId)
+      .maybeSingle();
+    throwDatabaseError(error);
+    if (!data) throw new Error("You do not have access to the originating practice.");
+    targetUserId = data.owner_user_id;
+    targetOrganizationId = data.owner_organization_id;
+  } else {
+    throw new Error("Invalid practice switch request.");
+  }
+
+  const [{ data: userData, error: userError }, { data: organizationData, error: organizationError }] = await Promise.all([
+    supabaseAdmin().from("users").select("id,name,role,organization_id,branch_id,active")
+      .eq("id", targetUserId).eq("organization_id", targetOrganizationId).maybeSingle(),
+    supabaseAdmin().from("organizations").select("id,slug,status").eq("id", targetOrganizationId).maybeSingle(),
+  ]);
+  throwDatabaseError(userError);
+  throwDatabaseError(organizationError);
+  const targetUser = userData ? fromDatabase<{
+    id: string; name: string; role: string; organizationId: string; branchId: string; active: boolean;
+  }>(userData) : null;
+  const targetOrganization = organizationData ? fromDatabase<{ id: string; slug: string; status: string }>(organizationData) : null;
+  if (!targetUser?.active || targetUser.role !== "SUPER_ADMIN" || !targetOrganization || targetOrganization.status !== "ACTIVE") {
+    throw new Error("The linked practice account is not active.");
+  }
+
+  await setSessionCookie({
+    id: targetUser.id,
+    name: targetUser.name,
+    role: "SUPER_ADMIN",
+    organizationId: targetOrganization.id,
+    organizationSlug: targetOrganization.slug,
+  });
+  await writeAudit({
+    organizationId: targetUser.organizationId,
+    branchId: targetUser.branchId,
+    userId: targetUser.id,
+    action: "SWITCH_PRACTICE",
+    entity: "Organization",
+    entityId: targetOrganization.id,
+  });
+  redirect(tenantUrl(targetOrganization.slug, "/admin"));
+}
+
 export async function setOrganizationStatusAction(formData: FormData) {
   const session = await getSession();
   if (!session || session.role !== "PLATFORM_ADMIN") throw new Error("Platform admin access required.");
@@ -383,7 +576,7 @@ export async function openNotification(id: string) {
 
 export async function signOut() {
   const session = await getSession();
-  if (!session) redirect("/register");
+  if (!session) redirect("/sign-in");
   const { data, error } = await supabaseAdmin().from("users")
     .select("id,organization_id,branch_id,active")
     .eq("id", session.id).eq("organization_id", session.organizationId).maybeSingle();
@@ -400,7 +593,7 @@ export async function signOut() {
       entityId: user.id,
     });
   }
-  redirect("/register");
+  redirect(session.role === "PLATFORM_ADMIN" ? "/platform/login" : tenantUrl(session.organizationSlug));
 }
 
 export async function createOwnerAction(formData: FormData) {
@@ -474,6 +667,35 @@ export async function createPatientAction(formData: FormData) {
   } catch (error) {
     bubble(error);
     redirectToPos("patients", error instanceof Error ? error.message : "Could not save");
+  }
+}
+
+export async function checkInKennelPatientAction(formData: FormData) {
+  const user = await actor();
+  try {
+    await checkInKennelPatient(user, {
+      patientId: text(formData, "patientId"),
+      kennelName: text(formData, "kennelName"),
+      notes: text(formData, "admissionNotes"),
+    });
+    redirectToPos("patients");
+  } catch (error) {
+    bubble(error);
+    redirectToPos("patients", error instanceof Error ? error.message : "Could not check in the patient.");
+  }
+}
+
+export async function checkOutKennelPatientAction(formData: FormData) {
+  const user = await actor();
+  try {
+    await checkOutKennelPatient(user, {
+      stayId: text(formData, "stayId"),
+      notes: text(formData, "dischargeNotes"),
+    });
+    redirectToPos("patients");
+  } catch (error) {
+    bubble(error);
+    redirectToPos("patients", error instanceof Error ? error.message : "Could not check out the patient.");
   }
 }
 
@@ -554,6 +776,23 @@ export async function saveVisitAction(input: {
   } catch (error) {
     bubble(error);
     return { ok: false as const, error: error instanceof Error ? error.message : "Could not save." };
+  }
+}
+
+export async function savePatientPosNoteAction(input: {
+  patientId: string;
+  notes?: string;
+  recommendation?: string;
+  prescription?: string;
+}) {
+  const user = await actor();
+  try {
+    const note = await savePatientPosNote(user, input);
+    revalidatePath(`/patients/${input.patientId}`);
+    return { ok: true as const, noteId: note.id };
+  } catch (error) {
+    bubble(error);
+    return { ok: false as const, error: error instanceof Error ? error.message : "Could not save the patient note." };
   }
 }
 

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Bell, Boxes, ChevronDown, ChevronLeft, ChevronRight, Grid2X2, Package, PawPrint, Pill, Search, ShoppingCart, Stethoscope, UserRound, X } from "lucide-react";
 import { formatMoney } from "@/lib/money";
-import { checkoutAction } from "@/server/actions";
+import { checkoutAction, savePatientPosNoteAction } from "@/server/actions";
 import { LocalStatus } from "./LocalStatus";
 import { ManagementDrawer } from "./ManagementDrawer";
 
@@ -77,6 +77,19 @@ export function PosScreen({
     saved?: boolean;
     owners: { id: string; fullName: string; mobile: string | null }[];
     patients: { id: string; name: string; label: string }[];
+    kennelStays: {
+      id: string;
+      patientId: string;
+      patientName: string;
+      patientNumber: string;
+      kennelName: string | null;
+      admissionNotes: string | null;
+      checkedInAt: Date;
+      checkedInByName: string;
+      dischargeNotes: string | null;
+      checkedOutAt: Date | null;
+      checkedOutByName: string | null;
+    }[];
     canStockTake: boolean;
     staff: { id: string; name: string; role: string; active: boolean }[];
     suppliers: { id: string; name: string }[];
@@ -101,6 +114,14 @@ export function PosScreen({
   const [cart, setCart] = useState<CartLine[]>([]);
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
+  const [patientNotesOpen, setPatientNotesOpen] = useState(false);
+  const [patientNoteBusy, setPatientNoteBusy] = useState(false);
+  const [patientNoteError, setPatientNoteError] = useState("");
+  const [patientNoteText, setPatientNoteText] = useState("");
+  const [patientRecommendation, setPatientRecommendation] = useState("");
+  const [patientPrescription, setPatientPrescription] = useState("");
+  const [recommendationPrice, setRecommendationPrice] = useState("");
+  const [recommendationItemName, setRecommendationItemName] = useState("");
   const [method, setMethod] = useState(methods.includes("Cash") ? "Cash" : methods.find((item) => item !== "VKWallet") ?? "Cash");
   const [received, setReceived] = useState("");
   const [reference, setReference] = useState("");
@@ -145,17 +166,18 @@ export function PosScreen({
   }, []);
 
   useEffect(() => {
-    if (!drawerOpen && !cartDrawerOpen && !customOpen) return;
+    if (!drawerOpen && !cartDrawerOpen && !customOpen && !patientNotesOpen) return;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setDrawerOpen(false);
         setCartDrawerOpen(false);
         setCustomOpen(false);
+        setPatientNotesOpen(false);
       }
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [cartDrawerOpen, customOpen, drawerOpen]);
+  }, [cartDrawerOpen, customOpen, drawerOpen, patientNotesOpen]);
 
   useEffect(() => {
     if (category !== "ALL" && category !== "SERVICES" && !categories.some((item) => item.value === category)) {
@@ -367,6 +389,62 @@ export function PosScreen({
     setCustomOpen(false);
   }
 
+  async function savePatientNote() {
+    if (!patientId) {
+      setPatientNoteError("Select a patient first.");
+      return;
+    }
+    const fee = recommendationPrice.trim() ? Number(recommendationPrice) : null;
+    if (fee !== null && (!Number.isFinite(fee) || fee < 0)) {
+      setPatientNoteError("Enter a valid recommendation price.");
+      return;
+    }
+    if (fee !== null && !recommendationItemName.trim() && !patientRecommendation.trim()) {
+      setPatientNoteError("Name the price item or add a treatment recommendation.");
+      return;
+    }
+
+    setPatientNoteBusy(true);
+    setPatientNoteError("");
+    try {
+      const result = await savePatientPosNoteAction({
+        patientId,
+        notes: patientNoteText,
+        recommendation: patientRecommendation,
+        prescription: patientPrescription,
+      });
+      if (!result.ok) {
+        setPatientNoteError(result.error);
+        return;
+      }
+      if (fee !== null) {
+        const name = recommendationItemName.trim() || patientRecommendation.trim().slice(0, 100);
+        setCart((lines) => [
+          ...lines,
+          {
+            key: `recommendation-${result.noteId}`,
+            itemType: "CUSTOM",
+            itemId: "",
+            name,
+            price: fee,
+            quantity: 1,
+          },
+        ]);
+      }
+      setPatientNoteText("");
+      setPatientRecommendation("");
+      setPatientPrescription("");
+      setRecommendationPrice("");
+      setRecommendationItemName("");
+      setPatientNotesOpen(false);
+      setCartDrawerOpen(true);
+    } catch (saveError) {
+      setPatientNoteError(saveError instanceof Error ? saveError.message : "Could not save the patient note.");
+    } finally {
+      setPatientNoteBusy(false);
+    }
+  }
+
   const cartCount = cart.reduce((count, line) => count + line.quantity, 0);
   return (
     <div className="pos-screen">
@@ -409,10 +487,12 @@ export function PosScreen({
         subscription={subscription}
         items={items}
         patients={management.patients}
+        kennelStays={management.kennelStays}
         owners={management.owners}
         staff={management.staff}
         suppliers={management.suppliers}
         settings={management.settings}
+        userName={userName}
         error={management.error}
         saved={management.saved}
       />
@@ -491,6 +571,16 @@ export function PosScreen({
                   {management.owners.map((owner) => <option key={owner.id} value={owner.id}>{owner.fullName}{owner.mobile ? ` · ${owner.mobile}` : ""}</option>)}
                 </select>
               </label>
+              {canCustom ? (
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-block"
+                  disabled={!patientId}
+                  onClick={() => { setPatientNoteError(""); setPatientNotesOpen(true); }}
+                >
+                  {patientId ? `Patient notes · ${patients.find((patient) => patient.id === patientId)?.name ?? "Selected patient"}` : "Select a patient for notes"}
+                </button>
+              ) : null}
               <label className="pos-pet-select">
                 <span>Pet info</span>
                 <select value={patientId} onChange={(event) => {
@@ -569,6 +659,30 @@ export function PosScreen({
               <label className="field"><span>Fee</span><input inputMode="decimal" value={customFee} onChange={(event) => setCustomFee(event.target.value)} aria-label="Custom service fee" placeholder="Fee" /></label>
               <button className="btn btn-primary" type="submit">Add to cart</button>
             </form>
+          </section>
+        </div>
+      ) : null}
+      {patientNotesOpen && patientId ? (
+        <div className="pos-sheet-overlay" onClick={() => { if (!patientNoteBusy) setPatientNotesOpen(false); }}>
+          <section className="pos-custom-sheet pos-patient-note-sheet" role="dialog" aria-modal="true" aria-labelledby="pos-patient-note-title" onClick={(event) => event.stopPropagation()}>
+            <header className="pos-mobile-drawer-head">
+              <div>
+                <h2 id="pos-patient-note-title">Patient notes</h2>
+                <p className="row-meta">{patients.find((patient) => patient.id === patientId)?.label}</p>
+              </div>
+              <button type="button" aria-label="Close patient notes" disabled={patientNoteBusy} onClick={() => setPatientNotesOpen(false)}><X size={21} /></button>
+            </header>
+            {patientNoteError ? <p className="banner danger" role="alert">{patientNoteError}</p> : null}
+            <label className="field"><span>Clinical notes</span><textarea value={patientNoteText} onChange={(event) => setPatientNoteText(event.target.value)} maxLength={4000} /></label>
+            <label className="field"><span>Treatment recommendation</span><textarea value={patientRecommendation} onChange={(event) => setPatientRecommendation(event.target.value)} maxLength={4000} /></label>
+            <label className="field"><span>Prescription guidance</span><textarea value={patientPrescription} onChange={(event) => setPatientPrescription(event.target.value)} maxLength={4000} /></label>
+            <Link className="receipt-format-link" href={`/prescriptions/new?patientId=${patientId}`} target="_blank">Create a formal prescription</Link>
+            <h3>Optional POS charge</h3>
+            <label className="field"><span>Price item name</span><input value={recommendationItemName} onChange={(event) => setRecommendationItemName(event.target.value)} placeholder="Uses treatment recommendation if blank" /></label>
+            <label className="field"><span>Price</span><input type="number" inputMode="decimal" min="0" step="0.01" value={recommendationPrice} onChange={(event) => setRecommendationPrice(event.target.value)} /></label>
+            <button type="button" className="btn btn-primary btn-block" disabled={patientNoteBusy} onClick={() => void savePatientNote()}>
+              {patientNoteBusy ? "Saving…" : recommendationPrice ? "Save note and add charge to cart" : "Save note"}
+            </button>
           </section>
         </div>
       ) : null}

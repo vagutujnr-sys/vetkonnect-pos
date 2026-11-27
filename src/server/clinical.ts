@@ -184,6 +184,52 @@ export async function savePatientPhoto(actor: Actor, patientId: string, relative
   });
 }
 
+export async function savePatientPosNote(
+  actor: Actor,
+  input: { patientId: string; notes?: string; recommendation?: string; prescription?: string },
+) {
+  if (actor.role !== "VET" && actor.role !== "SUPER_ADMIN") {
+    throw new Error("Only a veterinarian can add clinical notes.");
+  }
+  const patient = await findRow<{ id: string; name: string; status: string }>(
+    "patients",
+    actor.organizationId,
+    input.patientId,
+  );
+  if (!patient || patient.status === "DECEASED") throw new Error("Choose an active patient.");
+  const sections = [
+    ["Clinical notes", input.notes?.trim()],
+    ["Treatment recommendation", input.recommendation?.trim()],
+    ["Prescription guidance", input.prescription?.trim()],
+  ].filter((section): section is [string, string] => Boolean(section[1]));
+  if (!sections.length) throw new Error("Add a clinical note, recommendation, or prescription guidance.");
+  if (sections.some(([, content]) => content.length > 4000)) {
+    throw new Error("Each note section must be 4,000 characters or fewer.");
+  }
+  const event = await insertRow<{ id: string }>("timeline_events", {
+    id: id(),
+    organizationId: actor.organizationId,
+    patientId: patient.id,
+    visitId: null,
+    eventType: "CLINICAL_NOTE",
+    title: "POS clinical note",
+    summary: sections.map(([label, content]) => `${label}:\n${content}`).join("\n\n"),
+    occurredAt: new Date(),
+    veterinarianId: actor.id,
+    relatedType: "Patient",
+    relatedId: patient.id,
+  });
+  await writeAudit({
+    ...org(actor),
+    userId: actor.id,
+    action: "CLINICAL_NOTE",
+    entity: "Patient",
+    entityId: patient.id,
+    details: { timelineEventId: event.id },
+  });
+  return event;
+}
+
 export async function openVisit(actor: Actor, patientId: string) {
   const patient = await findRow<{ id: string; status: string; ownerId: string; weight: number | null }>("patients", actor.organizationId, patientId);
   if (!patient) throw new Error("Patient not found.");

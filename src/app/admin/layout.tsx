@@ -4,6 +4,7 @@ import { clearSessionCookie, getSession } from "@/lib/session";
 import { getClinicSettings } from "@/lib/clinic";
 import { throwDatabaseError } from "@/lib/supabase-admin";
 import { billingSupabaseAdmin } from "@/lib/billing-supabase";
+import { Printer } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -12,7 +13,7 @@ const groups = [
   ["Clinic", [["/admin/patients", "Patients"], ["/admin/consultations", "Consultations"], ["/admin/sales", "Sales"]]],
   ["Stock", [["/admin/pharmacy", "Pharmacy"], ["/admin/inventory", "Inventory"], ["/admin/suppliers", "Suppliers"], ["/admin/services", "Services"], ["/admin/products", "Products"]]],
   ["Records", [["/admin/vaccinations", "Vaccinations"], ["/admin/prescriptions", "Prescriptions"], ["/reports", "Reports"]]],
-  ["System", [["/admin/staff", "Staff"], ["/admin/audit", "Audit log"], ["/admin/printers", "Printers"], ["/admin/sync", "Sync"], ["/admin/backups", "Backups"], ["/admin/settings", "Settings"], ["/admin/billing", "Subscription"]]],
+  ["System", [["/admin/staff", "Staff"], ["/admin/practices", "Linked practices"], ["/admin/audit", "Audit log"], ["/admin/printers", "Printer Setup"], ["/admin/sync", "Sync"], ["/admin/backups", "Backups"], ["/admin/settings", "Settings"], ["/admin/billing", "Subscription"]]],
 ];
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -52,7 +53,10 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           <div key={String(label)}>
             <div className="group">{label}</div>
             {(links as [string, string][]).map(([href, title]) => (
-              <Link key={href} href={href}>{title}</Link>
+              <Link key={href} href={href} className={title === "Printer Setup" ? "nav-printer" : undefined}>
+                {title === "Printer Setup" ? <Printer size={16} aria-hidden="true" /> : null}
+                {title}
+              </Link>
             ))}
           </div>
         ))}

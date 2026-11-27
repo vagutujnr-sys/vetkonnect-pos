@@ -18,6 +18,9 @@ import {
 } from "@/server/actions";
 import { checkSupabaseConnection } from "@/server/sync";
 import { inventoryView } from "@/server/queries";
+import { billingSupabaseAdmin } from "@/lib/billing-supabase";
+import { addLinkedPracticeAction, switchLinkedPracticeAction } from "@/server/actions";
+import { PrinterSetup } from "@/components/PrinterSetup";
 
 async function loadRows<T>(table: string, organizationId: string, order: string, limit = 50) {
   const { data, error } = await supabaseAdmin().from(table).select("*")
@@ -39,6 +42,103 @@ export default async function AdminSection({
   if (!session) notFound();
   const organizationId = session.organizationId;
   const client = supabaseAdmin();
+  if (section === "practices") {
+    const [{ data: ownerData, error: ownerError }, { data: linkedData, error: linkedError }] = await Promise.all([
+      billingSupabaseAdmin().from("linked_practices").select("*").eq("owner_user_id", session.id),
+      billingSupabaseAdmin().from("linked_practices").select("*").eq("practice_user_id", session.id),
+    ]);
+    throwDatabaseError(ownerError);
+    throwDatabaseError(linkedError);
+    const owned = fromDatabase<{
+      ownerUserId: string;
+      ownerOrganizationId: string;
+      practiceOrganizationId: string;
+      practiceUserId: string;
+    }[]>(ownerData ?? []);
+    const linked = fromDatabase<{
+      ownerUserId: string;
+      ownerOrganizationId: string;
+      practiceOrganizationId: string;
+      practiceUserId: string;
+    }[]>(linkedData ?? []);
+    const practiceIds = [...new Set([session.organizationId, ...owned.map((item) => item.practiceOrganizationId), ...linked.map((item) => item.ownerOrganizationId)])];
+    const [{ data: organizationData, error: organizationError }, { data: subscriptionData, error: subscriptionError }] = await Promise.all([
+      billingSupabaseAdmin().from("organizations").select("id,name,slug,status").in("id", practiceIds),
+      billingSupabaseAdmin().from("subscriptions").select("organization_id,status,current_period_end").in("organization_id", practiceIds),
+    ]);
+    throwDatabaseError(organizationError);
+    throwDatabaseError(subscriptionError);
+    const organizations = fromDatabase<{ id: string; name: string; slug: string; status: string }[]>(organizationData ?? []);
+    const subscriptions = fromDatabase<{ organizationId: string; status: string; currentPeriodEnd: string | null }[]>(subscriptionData ?? []);
+    const practiceStats = await Promise.all(practiceIds.map(async (practiceId) => {
+      const [patientsResult, salesResult] = await Promise.all([
+        client.from("patients").select("id", { count: "exact", head: true }).eq("organization_id", practiceId),
+        client.from("sales").select("id", { count: "exact", head: true }).eq("organization_id", practiceId),
+      ]);
+      throwDatabaseError(patientsResult.error);
+      throwDatabaseError(salesResult.error);
+      return { organizationId: practiceId, patients: patientsResult.count ?? 0, sales: salesResult.count ?? 0 };
+    }));
+    const settings = await getClinicSettings(organizationId);
+    const practiceRows = [
+      ...owned.map((item) => ({ organizationId: item.practiceOrganizationId, direction: "linked" as const })),
+      ...linked.map((item) => ({ organizationId: item.ownerOrganizationId, direction: "owner" as const })),
+    ];
+    const currentOrganization = organizations.find((item) => item.id === session.organizationId);
+    return (
+      <div>
+        <h1>Linked practices</h1>
+        <p className="sub">Each practice has its own URL, records, staff, and $5/month subscription. Use the same Super Admin account to switch between them.</p>
+        <div className="list">
+          <div className="row">
+            <span className="stack"><span className="row-title">{currentOrganization?.name ?? "Current practice"}</span><span className="row-meta">Current · {currentOrganization?.slug}</span></span>
+            <span className="row-meta">{practiceStats.find((item) => item.organizationId === session.organizationId)?.patients ?? 0} patients · {practiceStats.find((item) => item.organizationId === session.organizationId)?.sales ?? 0} sales</span>
+          </div>
+          {practiceRows.map(({ organizationId: linkedOrganizationId, direction }) => {
+            const practice = organizations.find((item) => item.id === linkedOrganizationId);
+            if (!practice) return null;
+            const subscription = subscriptions.find((item) => item.organizationId === linkedOrganizationId);
+            return (
+              <div className="row" key={linkedOrganizationId}>
+                <span className="stack">
+                  <span className="row-title">{practice.name}</span>
+                  <span className="row-meta">{practice.slug} · {practice.status} · Subscription: {subscription?.status ?? "Unavailable"}</span>
+                  <span className="row-meta">
+                    {practiceStats.find((item) => item.organizationId === linkedOrganizationId)?.patients ?? 0} patients · {practiceStats.find((item) => item.organizationId === linkedOrganizationId)?.sales ?? 0} sales
+                  </span>
+                  {subscription?.currentPeriodEnd ? <span className="row-meta">Renews {formatDate(subscription.currentPeriodEnd)}</span> : null}
+                </span>
+                <form action={switchLinkedPracticeAction}>
+                  <input type="hidden" name="direction" value={direction} />
+                  {direction === "linked" ? <input type="hidden" name="practiceOrganizationId" value={linkedOrganizationId} /> : null}
+                  <button className="btn btn-quiet" type="submit">Switch</button>
+                </form>
+              </div>
+            );
+          })}
+        </div>
+        {query.error ? <p className="banner danger">{query.error}</p> : null}
+        <h2>Add another practice</h2>
+        <p className="sub">This creates a separate practice account. Its Super Admin will use the same name, email, and PIN as your current account.</p>
+        <form action={addLinkedPracticeAction}>
+          <label className="field"><span>Practice name</span><input name="practiceName" required minLength={2} /></label>
+          <div className="grid-2">
+            <label className="field"><span>Practice phone</span><input name="phone" defaultValue={settings?.phone ?? ""} required minLength={5} /></label>
+            <label className="field"><span>Practice address</span><input name="address" defaultValue={settings?.address ?? ""} required minLength={5} /></label>
+          </div>
+          <label className="field">
+            <span>Payment method</span>
+            <select name="paymentMethod" defaultValue="PAYNOW">
+              <option value="PAYNOW">Paynow · $5/month</option>
+              <option value="VOUCHER">Subscription voucher · one month</option>
+            </select>
+          </label>
+          <label className="field"><span>Voucher code (for voucher payment)</span><input name="voucherCode" autoComplete="off" maxLength={32} /></label>
+          <button className="btn btn-primary" type="submit">Create practice and subscribe</button>
+        </form>
+      </div>
+    );
+  }
   if (section === "patients") {
     const q = query.q ?? "";
     let patientQuery = client.from("patients").select("*").eq("organization_id", organizationId).order("name").limit(50);
@@ -163,10 +263,20 @@ export default async function AdminSection({
   }
   if (section === "printers") {
     const printers = await loadRows<{ id: string; documentType: string; name: string; adapter: string; target: string | null }>("printer_configs", organizationId, "document_type", 100);
+    const { data: userData, error: userError } = await client.from("users")
+      .select("id,branch_id").eq("id", session.id).eq("organization_id", organizationId).maybeSingle();
+    throwDatabaseError(userError);
+    if (!userData) notFound();
+    const user = fromDatabase<{ id: string; branchId: string }>(userData);
     return (
       <div>
-        <h1>Printers</h1>
+        <h1>Printer Setup</h1>
+        <p className="sub">Configure a local BLE ESC/POS printer for this practice. Browser BLE works with compatible GATT printers; Android Bluetooth Classic SPP requires a native bridge.</p>
+        <PrinterSetup storageKey={`vetkonnect:printer:${organizationId}:${user.branchId}`} />
+        <h2>Existing receipt routing</h2>
+        <p className="sub">These saved branch defaults are retained for existing receipt workflows. Bluetooth pairing and device settings above remain local to this device.</p>
         {query.saved ? <p className="banner ok">Saved.</p> : null}
+        {query.error ? <p className="banner danger">{query.error}</p> : null}
         {printers.map((printer) => (
           <form key={printer.id} action={savePrinterAction} className="list" style={{ padding: 12, marginBottom: 10 }}>
             <input type="hidden" name="documentType" value={printer.documentType} />

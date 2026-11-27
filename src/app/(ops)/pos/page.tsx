@@ -28,7 +28,7 @@ export default async function PosPage({
     getClinicSettings(organizationId),
     supabaseAdmin().from("stock_movements").select("item_type,item_id,batch_id,quantity").eq("organization_id", organizationId),
     supabaseAdmin().from("owners").select("id,full_name,mobile").eq("organization_id", organizationId).order("full_name").limit(500),
-    supabaseAdmin().from("users").select("id,name,role,active").eq("organization_id", organizationId).order("name"),
+    supabaseAdmin().from("users").select("id,name,role,active,branch_id").eq("organization_id", organizationId).order("name"),
     supabaseAdmin().from("suppliers").select("id,name").eq("organization_id", organizationId).order("name"),
     supabaseAdmin().from("inventory_categories").select("id,name").eq("organization_id", organizationId).order("name"),
     billingSupabaseAdmin().from("subscriptions").select("status,current_period_end").eq("organization_id", organizationId).maybeSingle(),
@@ -70,10 +70,39 @@ export default async function PosPage({
     ownerId: string | null;
     owner: { id: string; fullName: string } | null;
   }[]>(allPatientsResult.data ?? []);
+  const staff = fromDatabase<{ id: string; name: string; role: string; active: boolean; branchId: string }[]>(staffResult.data ?? []);
+  const branchId = staff.find((user) => user.id === session.id)?.branchId;
+  if (!branchId) throw new Error("The current staff member has no assigned practice branch.");
+  const kennelStayColumns = "id,patient_id,kennel_name,admission_notes,checked_in_by_user_id,checked_in_at,discharge_notes,checked_out_by_user_id,checked_out_at,patient:patients(name,patient_number)";
+  const [activeKennelStaysResult, recentKennelStaysResult] = await Promise.all([
+    supabaseAdmin().from("kennel_stays").select(kennelStayColumns)
+      .eq("organization_id", organizationId).eq("branch_id", branchId).is("checked_out_at", null)
+      .order("checked_in_at", { ascending: false }),
+    supabaseAdmin().from("kennel_stays").select(kennelStayColumns)
+      .eq("organization_id", organizationId).eq("branch_id", branchId).not("checked_out_at", "is", null)
+      .order("checked_out_at", { ascending: false }).limit(10),
+  ]);
+  throwDatabaseError(activeKennelStaysResult.error);
+  throwDatabaseError(recentKennelStaysResult.error);
+  const kennelStayRows = [
+    ...(activeKennelStaysResult.data ?? []),
+    ...(recentKennelStaysResult.data ?? []),
+  ];
+  const kennelStays = fromDatabase<{
+    id: string;
+    patientId: string;
+    kennelName: string | null;
+    admissionNotes: string | null;
+    checkedInByUserId: string | null;
+    checkedInAt: Date;
+    dischargeNotes: string | null;
+    checkedOutByUserId: string | null;
+    checkedOutAt: Date | null;
+    patient: { name: string; patientNumber: string } | null;
+  }[]>(kennelStayRows);
   const methods = fromDatabase<{ name: string }[]>(methodsResult.data ?? []);
   const movements = fromDatabase<{ itemType: string; itemId: string; batchId: string | null; quantity: number }[]>(movementsResult.data ?? []);
   const owners = fromDatabase<{ id: string; fullName: string; mobile: string }[]>(ownersResult.data ?? []);
-  const staff = fromDatabase<{ id: string; name: string; role: string; active: boolean }[]>(staffResult.data ?? []);
   const suppliers = fromDatabase<{ id: string; name: string }[]>(suppliersResult.data ?? []);
   const categories = fromDatabase<{ id: string; name: string }[]>(categoriesResult.data ?? []);
   const subscription = subscriptionResult.data ? {
@@ -171,6 +200,13 @@ export default async function PosPage({
           id: patient.id,
           name: patient.name,
           label: `${patient.name} / ${patient.owner?.fullName ?? "No client"} · ${patient.patientNumber}`,
+        })),
+        kennelStays: kennelStays.map((stay) => ({
+          ...stay,
+          patientName: stay.patient?.name ?? "Patient record unavailable",
+          patientNumber: stay.patient?.patientNumber ?? "",
+          checkedInByName: staff.find((user) => user.id === stay.checkedInByUserId)?.name ?? "Practice staff",
+          checkedOutByName: staff.find((user) => user.id === stay.checkedOutByUserId)?.name ?? null,
         })),
         staff,
         suppliers,
