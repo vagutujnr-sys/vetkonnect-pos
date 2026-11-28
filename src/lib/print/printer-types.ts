@@ -19,6 +19,10 @@ export type PrinterConfig = {
   lastConnectedAt: string | null;
 };
 
+export function getPrinterStorageKey(organizationId: string, branchId: string | null | undefined) {
+  return `vetkonnect:printer:${organizationId}:${branchId || "default"}`;
+}
+
 export const DEFAULT_PRINTER_CONFIG: PrinterConfig = {
   displayName: "",
   deviceId: "",

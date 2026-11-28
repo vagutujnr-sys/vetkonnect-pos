@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Boxes, PawPrint, Plus, Settings, Tags, Trash2, UsersRound, X } from "lucide-react";
+import { Boxes, PawPrint, Plus, Printer, Settings, Tags, Trash2, UsersRound, X } from "lucide-react";
 import {
   addInventoryCategoryAction,
   checkInKennelPatientAction,
@@ -15,6 +15,7 @@ import { SEXES, SPECIES } from "@/lib/constants";
 import { formatMoney } from "@/lib/money";
 import { formatDateTime } from "@/lib/dates";
 import { IntegrationIdField } from "./IntegrationIdField";
+import { PrinterSetup } from "./PrinterSetup";
 import {
   createPatientAction,
   receiveAction,
@@ -82,7 +83,7 @@ type Settings = {
   receiptFooter: string | null;
   whatsappReceiptsEnabled: boolean;
 };
-type Section = "stock" | "patients" | "users" | "settings" | "categories";
+type Section = "stock" | "patients" | "users" | "settings" | "categories" | "printers";
 
 export function ManagementDrawer({
   open,
@@ -90,6 +91,7 @@ export function ManagementDrawer({
   onClose,
   onOpen,
   canManage,
+  printerStorageKey,
   canStockTake,
   categories,
   subscription,
@@ -109,6 +111,7 @@ export function ManagementDrawer({
   onClose: () => void;
   onOpen: (section: Section) => void;
   canManage: boolean;
+  printerStorageKey: string;
   canStockTake: boolean;
   categories: Category[];
   subscription: Subscription;
@@ -150,6 +153,7 @@ export function ManagementDrawer({
     users: "Staff access",
     settings: "Practice settings",
     categories: "Stock categories",
+    printers: "Printer Setup",
   }[section];
 
   return (
@@ -179,12 +183,12 @@ export function ManagementDrawer({
           <button type="button" className={section === "patients" ? "active" : ""} onClick={() => onOpen("patients")}><PawPrint size={16} />Kennel</button>
           <button type="button" className={section === "users" ? "active" : ""} onClick={() => onOpen("users")}><UsersRound size={16} />Staff</button>
           <button type="button" className={section === "settings" ? "active" : ""} onClick={() => onOpen("settings")}><Settings size={16} />Settings</button>
+          {canManage ? <button type="button" className={section === "printers" ? "active" : ""} onClick={() => onOpen("printers")}><Printer size={16} />Printer</button> : null}
         </nav>
         <nav className="management-quicklinks" aria-label="Practice overview">
           <Link href="/reports?type=daily">Daily sales</Link>
           <Link href="/owners">Clients</Link>
           {canManage ? <Link href="/admin/practices">Linked practices</Link> : null}
-          {canManage ? <Link href="/admin/printers">Printer Setup</Link> : null}
         </nav>
         <div className="management-content">
           {error ? <p className="banner danger">{error}</p> : null}
@@ -578,6 +582,15 @@ export function ManagementDrawer({
                 {!categories.length ? <p className="management-empty">No categories yet. Add one above.</p> : null}
               </div>
             </section>
+          ) : null}
+
+          {section === "printers" ? (
+            canManage ? (
+              <>
+                <p className="management-empty">The POS receipt printer profile is saved on this device for this practice branch.</p>
+                <PrinterSetup storageKey={printerStorageKey} />
+              </>
+            ) : <p className="management-empty">Only a Super Admin can configure printers.</p>
           ) : null}
         </div>
         <footer className="management-account">

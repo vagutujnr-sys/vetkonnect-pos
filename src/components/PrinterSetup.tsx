@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Bluetooth, Check, Clipboard, Printer, Search, Unplug } from "lucide-react";
 import { BluetoothPrinterTransport } from "@/lib/print/bluetooth-printer-transport";
 import { PrinterService } from "@/lib/print/printer-service";
+import { clearPrinterTransport, getPrinterTransport, setPrinterTransport } from "@/lib/print/printer-session";
 import {
   DEFAULT_PRINTER_CONFIG,
   loadPrinterConfig,
@@ -35,12 +36,19 @@ export function PrinterSetup({ storageKey }: { storageKey: string }) {
       const saved = loadPrinterConfig(storageKey);
       setConfig(saved);
       setPrinterName(saved.displayName);
+      const activeTransport = getPrinterTransport(storageKey);
+      if (activeTransport?.connected) {
+        transportRef.current = activeTransport;
+        activeTransport.setConnectionChangeHandler(setConnected);
+        setConnected(true);
+        setServices(activeTransport.services);
+      }
     } catch (error) {
       setStorageError(error instanceof Error ? error.message : "Could not load local printer settings.");
     }
     setReady(true);
     return () => {
-      transportRef.current?.disconnect();
+      transportRef.current?.setConnectionChangeHandler();
       transportRef.current = null;
     };
   }, [storageKey]);
@@ -60,7 +68,7 @@ export function PrinterSetup({ storageKey }: { storageKey: string }) {
   }
 
   function newTransport() {
-    return new BluetoothPrinterTransport((isConnected) => setConnected(isConnected));
+    return new BluetoothPrinterTransport(setConnected);
   }
 
   async function connectToSelectedPrinter(reconnect: boolean) {
@@ -68,7 +76,7 @@ export function PrinterSetup({ storageKey }: { storageKey: string }) {
     setConnectionError("");
     setCopyResult("");
     setDiscoveryResult(reconnect ? "Reconnecting to the saved BLE printer…" : "Waiting for Bluetooth device selection…");
-    transportRef.current?.disconnect();
+    clearPrinterTransport(storageKey);
     transportRef.current = null;
     setConnected(false);
     const transport = newTransport();
@@ -77,6 +85,8 @@ export function PrinterSetup({ storageKey }: { storageKey: string }) {
         ? await transport.reconnectAuthorized(config.deviceId, config.characteristicUuids.split(","))
         : await transport.requestAndConnect(config.serviceUuids, config.characteristicUuids.split(","));
       transportRef.current = transport;
+      transport.setConnectionChangeHandler(setConnected);
+      setPrinterTransport(storageKey, transport);
       setConnected(transport.connected);
       setPrinterName(result.name);
       setServices(result.services);
@@ -101,7 +111,7 @@ export function PrinterSetup({ storageKey }: { storageKey: string }) {
   }
 
   function disconnectPrinter() {
-    transportRef.current?.disconnect();
+    clearPrinterTransport(storageKey, transportRef.current ?? undefined);
     transportRef.current = null;
     setConnected(false);
     setServices([]);
@@ -200,7 +210,7 @@ export function PrinterSetup({ storageKey }: { storageKey: string }) {
 
       <section className="printer-section" aria-labelledby="printer-config-title">
         <h2 id="printer-config-title">Printer configuration</h2>
-        <p className="sub">Settings are stored in this browser on this device. Bluetooth PINs and credentials are never saved.</p>
+        <p className="sub">Settings save automatically in this browser for this device and practice branch; POS receipts use this same profile. Bluetooth PINs and credentials are never saved.</p>
         <label className="field"><span>Printer display name</span><input value={config.displayName} onChange={(event) => updateConfig("displayName", event.target.value)} maxLength={80} /></label>
         <div className="grid-2">
           <label className="field"><span>Paper width</span><input value="58mm" disabled /></label>
@@ -287,7 +297,7 @@ export function PrinterSetup({ storageKey }: { storageKey: string }) {
         </div>
         <p className="row-meta">Diagnostics exclude authentication tokens and Bluetooth pairing credentials.</p>
       </details>
-      {ready && !storageError ? <p className="printer-saved"><Check size={15} aria-hidden="true" />Settings save automatically on this device.</p> : null}
+      {ready && !storageError ? <p className="printer-saved"><Check size={15} aria-hidden="true" />Settings auto-save for POS receipts on this device.</p> : null}
     </div>
   );
 }

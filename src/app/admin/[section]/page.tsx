@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { getClinicSettings } from "@/lib/clinic";
@@ -9,7 +9,6 @@ import { fromDatabase, supabaseAdmin, throwDatabaseError } from "@/lib/supabase-
 import {
   removeDemoAction,
   saveMedicationAction,
-  savePrinterAction,
   saveProductAction,
   saveServiceAction,
   saveSettingsAction,
@@ -20,7 +19,6 @@ import { checkSupabaseConnection } from "@/server/sync";
 import { inventoryView } from "@/server/queries";
 import { billingSupabaseAdmin } from "@/lib/billing-supabase";
 import { addLinkedPracticeAction, switchLinkedPracticeAction } from "@/server/actions";
-import { PrinterSetup } from "@/components/PrinterSetup";
 
 async function loadRows<T>(table: string, organizationId: string, order: string, limit = 50) {
   const { data, error } = await supabaseAdmin().from(table).select("*")
@@ -40,6 +38,7 @@ export default async function AdminSection({
   const query = await searchParams;
   const session = await getSession();
   if (!session) notFound();
+  if (section === "printers") redirect("/pos?panel=printers");
   const organizationId = session.organizationId;
   const client = supabaseAdmin();
   if (section === "practices") {
@@ -258,37 +257,6 @@ export default async function AdminSection({
           <button className="btn btn-danger" type="submit">Remove training data</button>
           <p className="sub">Removes training owners, patients, medicines, products, services and their stock. Staff stay.</p>
         </form>
-      </div>
-    );
-  }
-  if (section === "printers") {
-    const printers = await loadRows<{ id: string; documentType: string; name: string; adapter: string; target: string | null }>("printer_configs", organizationId, "document_type", 100);
-    const { data: userData, error: userError } = await client.from("users")
-      .select("id,branch_id").eq("id", session.id).eq("organization_id", organizationId).maybeSingle();
-    throwDatabaseError(userError);
-    if (!userData) notFound();
-    const user = fromDatabase<{ id: string; branchId: string }>(userData);
-    return (
-      <div>
-        <h1>Printer Setup</h1>
-        <p className="sub">Configure a local BLE ESC/POS printer for this practice. Browser BLE works with compatible GATT printers; Android Bluetooth Classic SPP requires a native bridge.</p>
-        <PrinterSetup storageKey={`vetkonnect:printer:${organizationId}:${user.branchId}`} />
-        <h2>Existing receipt routing</h2>
-        <p className="sub">These saved branch defaults are retained for existing receipt workflows. Bluetooth pairing and device settings above remain local to this device.</p>
-        {query.saved ? <p className="banner ok">Saved.</p> : null}
-        {query.error ? <p className="banner danger">{query.error}</p> : null}
-        {printers.map((printer) => (
-          <form key={printer.id} action={savePrinterAction} className="list" style={{ padding: 12, marginBottom: 10 }}>
-            <input type="hidden" name="documentType" value={printer.documentType} />
-            <strong>{printer.documentType}</strong>
-            <label className="field"><span>Name</span><input name="name" defaultValue={printer.name} /></label>
-            <label className="field"><span>Adapter</span>
-              <select name="adapter" defaultValue={printer.adapter}><option value="BROWSER">Browser / system print</option><option value="ESCPOS">ESC/POS</option></select>
-            </label>
-            <label className="field"><span>Target</span><input name="target" defaultValue={printer.target ?? ""} placeholder="Printer name or IP" /></label>
-            <button className="btn" type="submit">Save</button>
-          </form>
-        ))}
       </div>
     );
   }

@@ -7,6 +7,7 @@ import { formatMoney } from "@/lib/money";
 import { getClinicSettings } from "@/lib/clinic";
 import { getSession } from "@/lib/session";
 import { fromDatabase, supabaseAdmin, throwDatabaseError } from "@/lib/supabase-admin";
+import { getPrinterStorageKey } from "@/lib/print/printer-types";
 
 export default async function ReceiptPage({
   params,
@@ -71,8 +72,10 @@ export default async function ReceiptPage({
     staffName: staff?.name ?? "",
     footer: settings?.receiptFooter ?? "",
   };
-  const branchId = currentUserResult.data?.branch_id ?? "default";
-  const printerStorageKey = `vetkonnect:printer:${session.organizationId}:${branchId}`;
+  const branchId = currentUserResult.data
+    ? fromDatabase<{ branchId: string | null }>(currentUserResult.data).branchId
+    : null;
+  const printerStorageKey = getPrinterStorageKey(session.organizationId, branchId);
   return (
     <div>
       <div className="receipt-actions no-print">

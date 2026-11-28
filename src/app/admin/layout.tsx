@@ -13,7 +13,7 @@ const groups = [
   ["Clinic", [["/admin/patients", "Patients"], ["/admin/consultations", "Consultations"], ["/admin/sales", "Sales"]]],
   ["Stock", [["/admin/pharmacy", "Pharmacy"], ["/admin/inventory", "Inventory"], ["/admin/suppliers", "Suppliers"], ["/admin/services", "Services"], ["/admin/products", "Products"]]],
   ["Records", [["/admin/vaccinations", "Vaccinations"], ["/admin/prescriptions", "Prescriptions"], ["/reports", "Reports"]]],
-  ["System", [["/admin/staff", "Staff"], ["/admin/practices", "Linked practices"], ["/admin/audit", "Audit log"], ["/admin/printers", "Printer Setup"], ["/admin/sync", "Sync"], ["/admin/backups", "Backups"], ["/admin/settings", "Settings"], ["/admin/billing", "Subscription"]]],
+  ["System", [["/admin/staff", "Staff"], ["/admin/practices", "Linked practices"], ["/admin/audit", "Audit log"], ["/pos?panel=printers", "Printer Setup"], ["/admin/sync", "Sync"], ["/admin/backups", "Backups"], ["/admin/settings", "Settings"], ["/admin/billing", "Subscription"]]],
 ];
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {

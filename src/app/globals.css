@@ -1110,7 +1110,7 @@ a.management-row:hover { background: #f6faf5; }
   .management-head { padding: 18px 18px 15px; }
   .management-head h2 { font-size: 1.18rem; }
   .management-subscription { margin: 10px 12px 0; padding: 10px 11px; }
-  .management-tabs { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 10px 12px; }
+  .management-tabs { grid-template-columns: repeat(auto-fit, minmax(52px, 1fr)); gap: 4px; padding: 10px 12px; }
   .management-tabs button { flex-direction: column; gap: 3px; min-height: 54px; padding: 5px 3px; border-radius: 8px; font-size: 0.66rem; }
   .management-tabs button svg { width: 18px; height: 18px; }
   .management-quicklinks { gap: 7px; padding: 9px 16px; }

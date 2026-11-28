@@ -6,6 +6,7 @@ import { formatDate, isExpired } from "@/lib/dates";
 import { getClinicSettings } from "@/lib/clinic";
 import { fromDatabase, supabaseAdmin, throwDatabaseError } from "@/lib/supabase-admin";
 import { billingSupabaseAdmin } from "@/lib/billing-supabase";
+import { getPrinterStorageKey } from "@/lib/print/printer-types";
 
 export default async function PosPage({
   searchParams,
@@ -16,7 +17,7 @@ export default async function PosPage({
   if (!session) return null;
   const organizationId = session.organizationId;
   const query = await searchParams;
-  const panels = ["stock", "patients", "users", "settings", "categories"] as const;
+  const panels = ["stock", "patients", "users", "settings", "categories", "printers"] as const;
   const initialPanel = panels.find((panel) => panel === query.panel);
   const [servicesResult, medicinesResult, productsResult, patientsResult, allPatientsResult, methodsResult, settings, movementsResult, ownersResult, staffResult, suppliersResult, categoriesResult, subscriptionResult] = await Promise.all([
     supabaseAdmin().from("services").select("id,name,price,category").eq("organization_id", organizationId).eq("active", true).order("name"),
@@ -175,6 +176,7 @@ export default async function PosPage({
       canCustom={session?.role === "VET" || session?.role === "SUPER_ADMIN"}
       userName={session?.name ?? ""}
       clinicName={settings?.clinicName ?? "VetKonnect P.O.S"}
+      printerStorageKey={getPrinterStorageKey(organizationId, branchId)}
       symbol={settings?.currencySymbol ?? "$"}
       methods={methods.map((method) => method.name)}
       items={items}

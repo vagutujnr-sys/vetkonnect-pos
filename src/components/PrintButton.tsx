@@ -6,6 +6,7 @@ import { BluetoothPrinterTransport } from "@/lib/print/bluetooth-printer-transpo
 import { PrinterService } from "@/lib/print/printer-service";
 import type { EscPosReceipt } from "@/lib/print/escpos-builder";
 import { loadPrinterConfig } from "@/lib/print/printer-types";
+import { getConnectedPrinterTransport, getPrinterTransport, setPrinterTransport } from "@/lib/print/printer-session";
 
 export function PrintButton({
   kind,
@@ -47,44 +48,88 @@ export function PrintButton({
     if (announce && data.message) window.alert(data.message);
   }
 
+  function printThroughOpener(receiptData: EscPosReceipt) {
+    const opener = window.opener;
+    if (!opener || opener.closed) return Promise.resolve(null);
+    const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    return new Promise<{ copies: number; sentBytes: number }>((resolve, reject) => {
+      const timeout = window.setTimeout(() => {
+        window.removeEventListener("message", onMessage);
+        reject(new Error("The POS window did not respond to the printer request."));
+      }, 10000);
+      function onMessage(event: MessageEvent) {
+        if (event.origin !== window.location.origin || event.source !== opener) return;
+        const data = event.data as { type?: string; requestId?: string; error?: string; copies?: number; sentBytes?: number };
+        if (data.type !== "VETKONNECT_PRINTER_RESULT" || data.requestId !== requestId) return;
+        window.clearTimeout(timeout);
+        window.removeEventListener("message", onMessage);
+        if (data.error) {
+          reject(new Error(data.error));
+          return;
+        }
+        resolve({ copies: data.copies ?? 0, sentBytes: data.sentBytes ?? 0 });
+      }
+      window.addEventListener("message", onMessage);
+      opener.postMessage({
+        type: "VETKONNECT_PRINT_RECEIPT",
+        requestId,
+        printerStorageKey,
+        receipt: receiptData,
+      }, window.location.origin);
+    });
+  }
+
   async function printBluetooth(reprint: boolean) {
     if (!receipt || !printerStorageKey) return;
     setError("");
     setBluetoothMessage("");
     setBluetoothPrinting(true);
-    let transport: BluetoothPrinterTransport | null = null;
     try {
       let config = loadPrinterConfig(printerStorageKey);
-      transport = new BluetoothPrinterTransport();
-      let connectedDevice: { id: string; name: string };
-      if (config.deviceId) {
-        await transport.reconnectAuthorized(config.deviceId, config.characteristicUuids.split(","));
-        connectedDevice = {
-          id: config.deviceId,
-          name: transport.device?.name || config.displayName || "Bluetooth printer",
-        };
-      } else {
-        setBluetoothMessage("Choose your BLE printer in the Bluetooth device chooser…");
-        connectedDevice = await transport.requestAndConnect(config.serviceUuids, config.characteristicUuids.split(","));
-      }
-      config = {
-        ...config,
-        deviceId: connectedDevice.id,
-        displayName: config.displayName || connectedDevice.name,
-        lastConnectedAt: new Date().toISOString(),
-      };
+      const sharedResult = config.deviceId ? await printThroughOpener(receipt) : null;
       let saveWarning = "";
-      try {
-        localStorage.setItem(printerStorageKey, JSON.stringify(config));
-        setHasSavedPrinter(true);
-      } catch (storageError) {
-        const reason = storageError instanceof Error ? ` ${storageError.message}` : "";
-        saveWarning = ` The printer connection could not be saved on this device.${reason}`;
+      let result = sharedResult;
+      if (!result) {
+        let transport = getPrinterTransport(printerStorageKey);
+        let connectedDevice: { id: string; name: string };
+        if (!transport?.connected) {
+          transport = new BluetoothPrinterTransport();
+          if (config.deviceId) {
+            await transport.reconnectAuthorized(config.deviceId, config.characteristicUuids.split(","));
+            connectedDevice = {
+              id: config.deviceId,
+              name: transport.device?.name || config.displayName || "Bluetooth printer",
+            };
+          } else {
+            setBluetoothMessage("Choose your BLE printer in the Bluetooth device chooser…");
+            connectedDevice = await transport.requestAndConnect(config.serviceUuids, config.characteristicUuids.split(","));
+          }
+          setPrinterTransport(printerStorageKey, transport);
+        } else {
+          connectedDevice = {
+            id: config.deviceId,
+            name: transport.device?.name || config.displayName || "Bluetooth printer",
+          };
+        }
+        config = {
+          ...config,
+          deviceId: connectedDevice.id,
+          displayName: config.displayName || connectedDevice.name,
+          lastConnectedAt: new Date().toISOString(),
+        };
+        try {
+          localStorage.setItem(printerStorageKey, JSON.stringify(config));
+          setHasSavedPrinter(true);
+        } catch (storageError) {
+          const reason = storageError instanceof Error ? ` ${storageError.message}` : "";
+          saveWarning = ` The printer connection could not be saved on this device.${reason}`;
+        }
+        if (!transport.writableCharacteristic) {
+          throw new Error("Connected, but no writable printer characteristic was found. Check the BLE UUID settings in Printer Setup.");
+        }
+        const connectedTransport = await getConnectedPrinterTransport(printerStorageKey, config);
+        result = await PrinterService.receipt(connectedTransport, receipt, config);
       }
-      if (!transport.writableCharacteristic) {
-        throw new Error("Connected, but no writable printer characteristic was found. Check the BLE UUID settings in Printer Setup.");
-      }
-      const result = await PrinterService.receipt(transport, receipt, config);
       let auditNotice = "";
       try {
         await recordPrint(reprint, false);
@@ -97,7 +142,6 @@ export function PrintButton({
     } catch (printError) {
       setError(printError instanceof Error ? printError.message : "Bluetooth printing failed.");
     } finally {
-      transport?.disconnect();
       setBluetoothPrinting(false);
     }
   }

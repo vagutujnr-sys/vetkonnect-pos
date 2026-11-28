@@ -20,7 +20,15 @@ export class BluetoothPrinterTransport {
   services: PrinterServiceInfo[] = [];
   writableCharacteristic: GattCharacteristicLike | null = null;
   private server: Awaited<ReturnType<NonNullable<BluetoothDeviceLike["gatt"]>["connect"]>> | null = null;
-  constructor(private readonly onConnectionChange?: (connected: boolean) => void) {}
+  private onConnectionChange?: (connected: boolean) => void;
+
+  constructor(onConnectionChange?: (connected: boolean) => void) {
+    this.onConnectionChange = onConnectionChange;
+  }
+
+  setConnectionChangeHandler(handler?: (connected: boolean) => void) {
+    this.onConnectionChange = handler;
+  }
 
   private readonly onDisconnected = () => {
     this.connected = false;

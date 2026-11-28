@@ -5,6 +5,10 @@ import { useEffect, useMemo, useState } from "react";
 import { Bell, Boxes, ChevronDown, ChevronLeft, ChevronRight, Grid2X2, Package, PawPrint, Pill, Search, ShoppingCart, Stethoscope, UserRound, X } from "lucide-react";
 import { formatMoney } from "@/lib/money";
 import { checkoutAction, savePatientPosNoteAction } from "@/server/actions";
+import { PrinterService } from "@/lib/print/printer-service";
+import { getConnectedPrinterTransport } from "@/lib/print/printer-session";
+import { loadPrinterConfig } from "@/lib/print/printer-types";
+import type { EscPosReceipt } from "@/lib/print/escpos-builder";
 import { LocalStatus } from "./LocalStatus";
 import { ManagementDrawer } from "./ManagementDrawer";
 
@@ -56,6 +60,7 @@ export function PosScreen({
   canCustom,
   userName,
   clinicName,
+  printerStorageKey,
   canManage,
   categories,
   subscription,
@@ -68,11 +73,12 @@ export function PosScreen({
   canCustom?: boolean;
   userName: string;
   clinicName: string;
+  printerStorageKey: string;
   canManage: boolean;
   categories: PosCategory[];
   subscription: Subscription;
   management: {
-    initialPanel?: "stock" | "patients" | "users" | "settings" | "categories";
+    initialPanel?: "stock" | "patients" | "users" | "settings" | "categories" | "printers";
     error?: string;
     saved?: boolean;
     owners: { id: string; fullName: string; mobile: string | null }[];
@@ -128,7 +134,7 @@ export function PosScreen({
   const [error, setError] = useState("");
   const [customName, setCustomName] = useState("Consultation");
   const [customFee, setCustomFee] = useState("");
-  const [drawerSection, setDrawerSection] = useState<"stock" | "patients" | "users" | "settings" | "categories">(management.initialPanel ?? "stock");
+  const [drawerSection, setDrawerSection] = useState<"stock" | "patients" | "users" | "settings" | "categories" | "printers">(management.initialPanel ?? "stock");
   const [drawerOpen, setDrawerOpen] = useState(Boolean(management.initialPanel));
   const [online, setOnline] = useState(true);
   const [saleError, setSaleError] = useState("");
@@ -136,6 +142,45 @@ export function PosScreen({
   const [saleRecordLink, setSaleRecordLink] = useState("");
   const [receiptLink, setReceiptLink] = useState("");
   const [savingSale, setSavingSale] = useState(false);
+
+  useEffect(() => {
+    async function handlePrinterMessage(event: MessageEvent) {
+      if (event.origin !== window.location.origin) return;
+      if (!event.data || typeof event.data !== "object") return;
+      const data = event.data as {
+        type?: string;
+        requestId?: string;
+        printerStorageKey?: string;
+        receipt?: EscPosReceipt;
+      };
+      if (
+        data.type !== "VETKONNECT_PRINT_RECEIPT" ||
+        typeof data.requestId !== "string" ||
+        data.printerStorageKey !== printerStorageKey ||
+        !data.receipt ||
+        !event.source ||
+        !("postMessage" in event.source)
+      ) return;
+      const source = event.source as Window;
+      const respond = (response: { error?: string; copies?: number; sentBytes?: number }) => {
+        source.postMessage({
+          type: "VETKONNECT_PRINTER_RESULT",
+          requestId: data.requestId,
+          ...response,
+        }, event.origin);
+      };
+      try {
+        const config = loadPrinterConfig(printerStorageKey);
+        const transport = await getConnectedPrinterTransport(printerStorageKey, config);
+        const result = await PrinterService.receipt(transport, data.receipt, config);
+        respond(result);
+      } catch (printError) {
+        respond({ error: printError instanceof Error ? printError.message : "Bluetooth printing failed." });
+      }
+    }
+    window.addEventListener("message", handlePrinterMessage);
+    return () => window.removeEventListener("message", handlePrinterMessage);
+  }, [printerStorageKey]);
 
   useEffect(() => {
     let active = true;
@@ -479,6 +524,7 @@ export function PosScreen({
       <ManagementDrawer
         open={drawerOpen}
         section={drawerSection}
+        printerStorageKey={printerStorageKey}
         onClose={() => setDrawerOpen(false)}
         onOpen={(section) => { setDrawerSection(section); setDrawerOpen(true); }}
         canManage={canManage}
