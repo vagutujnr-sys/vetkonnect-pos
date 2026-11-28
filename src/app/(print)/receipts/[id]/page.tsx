@@ -77,7 +77,14 @@ export default async function ReceiptPage({
     <div>
       <div className="receipt-actions no-print">
         <Link className="btn btn-quiet" href="/pos"><ArrowLeft size={18} aria-hidden="true" />Back to POS</Link>
-        <PrintButton kind="receipt" entityId={sale.id} auto={query.auto === "1"} receipt={a4 ? undefined : receipt} printerStorageKey={printerStorageKey} />
+        <PrintButton
+          kind="receipt"
+          entityId={sale.id}
+          auto={query.auto === "1"}
+          receipt={a4 ? undefined : receipt}
+          printerStorageKey={printerStorageKey}
+          canConfigurePrinter={session.role === "SUPER_ADMIN"}
+        />
         {settings?.whatsappReceiptsEnabled ? (
           <button
             className="whatsapp-receipt-button"
@@ -90,7 +97,7 @@ export default async function ReceiptPage({
           </button>
         ) : null}
         <Link className="receipt-format-link" href={a4 ? `/receipts/${sale.id}` : `/receipts/${sale.id}?format=a4`}>{a4 ? "Thermal receipt" : "A4 receipt"}</Link>
-        {!a4 ? <p className="receipt-printer-hint">Use Bluetooth BLE to send ESC/POS directly, or use Print for the existing browser print flow.</p> : null}
+        {!a4 ? <p className="receipt-printer-hint">Bluetooth is the default for POS receipts. The first print opens printer selection if none is saved; use the system print dialog as a fallback.</p> : null}
       </div>
       <article className={a4 ? "receipt a4" : "receipt"}>
         <img className="receipt-logo" src="/logo.png" alt="" />

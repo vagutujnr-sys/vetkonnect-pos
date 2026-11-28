@@ -136,7 +136,6 @@ export function buildTestReceipt(config: PrinterConfig) {
     .bold(true)
     .line("VETKONNECT POS")
     .bold(false)
-    .line("ANIMAL PARK VETERINARY SURGERY")
     .separator()
     .bold(true)
     .line("PRINTER CONNECTION TEST")

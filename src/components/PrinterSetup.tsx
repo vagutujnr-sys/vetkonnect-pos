@@ -240,7 +240,7 @@ export function PrinterSetup({ storageKey }: { storageKey: string }) {
         </label>
         <label className="field">
           <span>Writable characteristic UUIDs (optional, comma-separated)</span>
-          <textarea value={config.characteristicUuids} onChange={(event) => updateConfig("characteristicUuids", event.target.value)} placeholder="Leave blank to inspect all writable characteristics" />
+          <textarea value={config.characteristicUuids} onChange={(event) => updateConfig("characteristicUuids", event.target.value)} placeholder="Leave blank to use the first discovered writable characteristic" />
         </label>
       </section>
 

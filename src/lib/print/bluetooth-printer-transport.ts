@@ -112,11 +112,11 @@ export class BluetoothPrinterTransport {
     const chunkSize = 20;
     for (let offset = 0; offset < bytes.length; offset += chunkSize) {
       const buffer = bytes.slice(offset, offset + chunkSize).buffer as ArrayBuffer;
-      if (characteristic.properties.writeWithoutResponse && characteristic.writeValueWithoutResponse) {
+      if (characteristic.properties.write && characteristic.writeValueWithResponse) {
+        await characteristic.writeValueWithResponse(buffer);
+      } else if (characteristic.properties.writeWithoutResponse && characteristic.writeValueWithoutResponse) {
         await characteristic.writeValueWithoutResponse(buffer);
         await delay(12);
-      } else if (characteristic.properties.write && characteristic.writeValueWithResponse) {
-        await characteristic.writeValueWithResponse(buffer);
       } else if (characteristic.writeValue) {
         await characteristic.writeValue(buffer);
       } else {

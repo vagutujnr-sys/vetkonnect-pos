@@ -35,15 +35,25 @@ export const DEFAULT_PRINTER_CONFIG: PrinterConfig = {
   serviceUuids: [
     "000018f0-0000-1000-8000-00805f9b34fb",
     "0000ff00-0000-1000-8000-00805f9b34fb",
+    "0000ffe0-0000-1000-8000-00805f9b34fb",
+    "0000fff0-0000-1000-8000-00805f9b34fb",
     "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
   ].join(", "),
-  characteristicUuids: [
-    "00002af1-0000-1000-8000-00805f9b34fb",
-    "0000ff02-0000-1000-8000-00805f9b34fb",
-    "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
-  ].join(", "),
+  characteristicUuids: "",
   lastConnectedAt: null,
 };
+
+const PREVIOUS_DEFAULT_SERVICE_UUIDS = [
+  "000018f0-0000-1000-8000-00805f9b34fb",
+  "0000ff00-0000-1000-8000-00805f9b34fb",
+  "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
+].join(", ");
+
+const PREVIOUS_DEFAULT_CHARACTERISTIC_UUIDS = [
+  "00002af1-0000-1000-8000-00805f9b34fb",
+  "0000ff02-0000-1000-8000-00805f9b34fb",
+  "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
+].join(", ");
 
 export function normalizeUuidList(value: string) {
   const normalized = value.split(",").map((part) => {
@@ -55,6 +65,14 @@ export function normalizeUuidList(value: string) {
   return [...new Set(normalized)];
 }
 
+function matchesUuidList(value: unknown, expected: string) {
+  if (typeof value !== "string") return false;
+  const actualUuids = normalizeUuidList(value);
+  const expectedUuids = normalizeUuidList(expected);
+  return actualUuids.length === expectedUuids.length &&
+    expectedUuids.every((uuid) => actualUuids.includes(uuid));
+}
+
 export function loadPrinterConfig(storageKey: string): PrinterConfig {
   const raw = localStorage.getItem(storageKey);
   if (!raw) return { ...DEFAULT_PRINTER_CONFIG };
@@ -63,6 +81,12 @@ export function loadPrinterConfig(storageKey: string): PrinterConfig {
     return {
       ...DEFAULT_PRINTER_CONFIG,
       ...stored,
+      serviceUuids: matchesUuidList(stored.serviceUuids, PREVIOUS_DEFAULT_SERVICE_UUIDS)
+        ? DEFAULT_PRINTER_CONFIG.serviceUuids
+        : typeof stored.serviceUuids === "string" ? stored.serviceUuids : DEFAULT_PRINTER_CONFIG.serviceUuids,
+      characteristicUuids: matchesUuidList(stored.characteristicUuids, PREVIOUS_DEFAULT_CHARACTERISTIC_UUIDS)
+        ? ""
+        : typeof stored.characteristicUuids === "string" ? stored.characteristicUuids : DEFAULT_PRINTER_CONFIG.characteristicUuids,
       paperWidth: "58mm",
       protocol: "ESC/POS",
       copies: Math.min(5, Math.max(1, Number(stored.copies) || 1)),

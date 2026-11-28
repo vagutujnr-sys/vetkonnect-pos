@@ -184,6 +184,7 @@ export function ManagementDrawer({
           <Link href="/reports?type=daily">Daily sales</Link>
           <Link href="/owners">Clients</Link>
           {canManage ? <Link href="/admin/practices">Linked practices</Link> : null}
+          {canManage ? <Link href="/admin/printers">Printer Setup</Link> : null}
         </nav>
         <div className="management-content">
           {error ? <p className="banner danger">{error}</p> : null}
