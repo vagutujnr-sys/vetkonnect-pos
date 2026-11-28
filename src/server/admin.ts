@@ -202,14 +202,26 @@ export async function saveProduct(
   const sku = input.id ? input.sku.trim() : `VK-${id().toUpperCase()}`;
   if (!sku) throw new Error("This stock item is missing its generated SKU. Refresh and try again.");
   const values = {
-    ...(input.id ? {} : { id: id(), ...org(actor) }),
     sku, barcode: input.barcode?.trim() || null, name,
     brand: input.brand?.trim() || null, category: input.category, costPrice: input.costPrice,
     sellingPrice: input.sellingPrice, reorderLevel: input.reorderLevel, supplierId: input.supplierId || null,
     active: input.active,
   };
-  const { data, error } = await supabaseAdmin().from("products").upsert(toDatabase(values) as never).select("*").single();
-  throwDatabaseError(error);
+  const client = supabaseAdmin();
+  let data: unknown;
+  if (input.id) {
+    const result = await client.from("products").update(toDatabase(values) as never)
+      .eq("organization_id", actor.organizationId).eq("id", input.id).select("*").maybeSingle();
+    throwDatabaseError(result.error);
+    if (!result.data) throw new Error("Stock item not found.");
+    data = result.data;
+  } else {
+    const result = await client.from("products").insert(toDatabase({
+      id: id(), ...org(actor), ...values,
+    }) as never).select("*").single();
+    throwDatabaseError(result.error);
+    data = result.data;
+  }
   const product = fromDatabase<{ id: string }>(data);
   return product;
 }

@@ -34,6 +34,8 @@ export function middleware(request: NextRequest) {
     }
     const headers = new Headers(request.headers);
     headers.set("x-practice-code", tenantSlug);
+    headers.set("x-practice-subdomain", "1");
+    headers.set("x-client-onboarding", pathname === "/clients-onboarding" || pathname.startsWith("/clients-onboarding/") ? "1" : "0");
     if (pathname === "/") {
       const url = request.nextUrl.clone();
       url.pathname = "/tenant-login";
@@ -50,13 +52,22 @@ export function middleware(request: NextRequest) {
       url.pathname = `/practice/${session.slug}${parts.length ? `/${parts.join("/")}` : ""}`;
       return NextResponse.redirect(url);
     }
-    if (!session && parts.length && parts[0] !== "api" && parts[0] !== "manifest.webmanifest") {
+    const onboardingRoute = parts[0] === "clients-onboarding";
+    const onboardingManifest = onboardingRoute && parts.length === 2 && parts[1] === "manifest.webmanifest";
+    if (!session && parts.length && parts[0] !== "api" && parts[0] !== "manifest.webmanifest" && !onboardingRoute) {
       const url = request.nextUrl.clone();
       url.pathname = `/practice/${code}`;
       return NextResponse.redirect(url);
     }
     const headers = new Headers(request.headers);
     headers.set("x-practice-code", code);
+    headers.set("x-practice-subdomain", "0");
+    headers.set("x-client-onboarding", onboardingRoute ? "1" : "0");
+    if (onboardingRoute && parts.length > 1 && !onboardingManifest) {
+      const url = request.nextUrl.clone();
+      url.pathname = `/practice/${code}`;
+      return NextResponse.redirect(url);
+    }
     const url = request.nextUrl.clone();
     url.pathname = parts.length ? `/${parts.join("/")}` : "/tenant-login";
     return NextResponse.rewrite(url, { request: { headers } });

@@ -6,7 +6,7 @@ import { BluetoothPrinterTransport } from "@/lib/print/bluetooth-printer-transpo
 import { PrinterService } from "@/lib/print/printer-service";
 import type { EscPosReceipt } from "@/lib/print/escpos-builder";
 import { loadPrinterConfig } from "@/lib/print/printer-types";
-import { getConnectedPrinterTransport, getPrinterTransport, setPrinterTransport } from "@/lib/print/printer-session";
+import { clearPrinterTransport, getConnectedPrinterTransport, getPrinterTransport, setPrinterTransport } from "@/lib/print/printer-session";
 
 export function PrintButton({
   kind,
@@ -46,6 +46,42 @@ export function PrintButton({
     const data = await response.json() as { error?: string; message?: string };
     if (!response.ok) throw new Error(data.error ?? "Could not record this print.");
     if (announce && data.message) window.alert(data.message);
+  }
+
+  async function connectPrinter() {
+    if (!printerStorageKey) return;
+    setError("");
+    setBluetoothMessage("");
+    setBluetoothPrinting(true);
+    let transport: BluetoothPrinterTransport | null = null;
+    try {
+      const config = loadPrinterConfig(printerStorageKey);
+      clearPrinterTransport(printerStorageKey);
+      transport = new BluetoothPrinterTransport();
+      setBluetoothMessage("Choose your BLE printer in the Bluetooth device chooser…");
+      const device = await transport.requestAndConnect(config.serviceUuids, config.characteristicUuids.split(","));
+      setPrinterTransport(printerStorageKey, transport);
+      const updatedConfig = {
+        ...config,
+        deviceId: device.id,
+        displayName: config.displayName || device.name,
+        lastConnectedAt: new Date().toISOString(),
+      };
+      try {
+        localStorage.setItem(printerStorageKey, JSON.stringify(updatedConfig));
+        setHasSavedPrinter(true);
+        setBluetoothMessage(`${device.name} connected. Printer settings saved on this device.`);
+      } catch (storageError) {
+        const reason = storageError instanceof Error ? ` ${storageError.message}` : "";
+        setError(`Connected to ${device.name}, but printer settings could not be saved on this device.${reason}`);
+      }
+    } catch (connectError) {
+      transport?.disconnect();
+      setError(connectError instanceof Error ? connectError.message : "Could not connect to the Bluetooth printer.");
+      setBluetoothMessage("");
+    } finally {
+      setBluetoothPrinting(false);
+    }
   }
 
   function printThroughOpener(receiptData: EscPosReceipt) {
@@ -166,7 +202,7 @@ export function PrintButton({
           return;
         }
         if (!config.deviceId) {
-          setError("No Bluetooth printer is saved. Tap “Find printer & print via Bluetooth” to select one; the browser requires a tap before it can open Bluetooth discovery.");
+          setError("No Bluetooth printer is saved. Tap Print or Connect printer to select one.");
           return;
         }
       } catch (configError) {
@@ -185,14 +221,22 @@ export function PrintButton({
     <>
       <div className="no-print btn-row" style={{ marginBottom: 12 }}>
         {receipt && printerStorageKey ? (
-          <>
-            <button className="btn btn-primary" type="button" disabled={bluetoothPrinting} onClick={() => void printBluetooth(false)}>
-              {hasSavedPrinter ? "Print via Bluetooth" : "Find printer & print via Bluetooth"}
-            </button>
-            <button className="btn" type="button" disabled={bluetoothPrinting} onClick={() => void printBluetooth(true)}>Reprint via Bluetooth</button>
-            <button className="btn" type="button" onClick={() => print(false)}>Print using system dialog</button>
-            <button className="btn" type="button" onClick={() => print(true)}>Reprint using system dialog</button>
-          </>
+          <div className="receipt-print-controls">
+            <div className="receipt-print-primary">
+              <button className="btn btn-primary" type="button" disabled={bluetoothPrinting} onClick={() => void printBluetooth(false)}>Print</button>
+              <button className="btn" type="button" disabled={bluetoothPrinting} onClick={() => void printBluetooth(true)}>Reprint</button>
+              <button className="receipt-printer-connect" type="button" disabled={bluetoothPrinting} onClick={() => void connectPrinter()}>
+                {hasSavedPrinter ? "Change printer" : "Connect printer"}
+              </button>
+            </div>
+            <details className="receipt-system-controls">
+              <summary>System print options</summary>
+              <div>
+                <button className="btn" type="button" onClick={() => print(false)}>Print using system dialog</button>
+                <button className="btn" type="button" onClick={() => print(true)}>Reprint using system dialog</button>
+              </div>
+            </details>
+          </div>
         ) : (
           <>
             <button className="btn btn-primary" type="button" onClick={() => print(false)}>Print</button>

@@ -12,7 +12,7 @@ export const PrinterService = {
   },
 
   async receipt(transport: PrintTransport, receipt: EscPosReceipt, config: PrinterConfig) {
-    const bytes = buildReceipt(receipt, config);
+    const bytes = await buildReceipt(receipt, config);
     let sentBytes = 0;
     for (let copy = 0; copy < config.copies; copy += 1) {
       sentBytes += await transport.write(bytes);

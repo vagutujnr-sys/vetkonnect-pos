@@ -24,9 +24,13 @@ export const viewport: Viewport = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const practiceCode = (await headers()).get("x-practice-code");
+  const requestHeaders = await headers();
+  const practiceCode = requestHeaders.get("x-practice-code");
+  const isPracticeSubdomain = requestHeaders.get("x-practice-subdomain") === "1";
+  const isClientOnboarding = requestHeaders.get("x-client-onboarding") === "1";
+  const practicePrefix = practiceCode && !isPracticeSubdomain ? `/practice/${practiceCode}` : "";
   const manifestUrl = practiceCode && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(practiceCode)
-    ? `/practice/${practiceCode}/manifest.webmanifest`
+    ? `${practicePrefix}${isClientOnboarding ? "/clients-onboarding/manifest.webmanifest" : "/manifest.webmanifest"}`
     : "/manifest.webmanifest";
   return (
     <html lang="en">
@@ -35,7 +39,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       </head>
       <body>
         {children}
-        <Pwa />
+        <Pwa appMode={isClientOnboarding ? "clients-onboarding" : "pos"} />
       </body>
     </html>
   );

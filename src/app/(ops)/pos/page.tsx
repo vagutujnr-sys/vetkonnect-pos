@@ -1,6 +1,6 @@
 import { PosScreen } from "@/components/PosScreen";
 import { getSession } from "@/lib/session";
-import { ageLabel } from "@/lib/dates";
+import { ageLabel, endOfDay, startOfDay, toDateInput } from "@/lib/dates";
 import { categoryLabel } from "@/lib/constants";
 import { formatDate, isExpired } from "@/lib/dates";
 import { getClinicSettings } from "@/lib/clinic";
@@ -8,18 +8,25 @@ import { fromDatabase, supabaseAdmin, throwDatabaseError } from "@/lib/supabase-
 import { billingSupabaseAdmin } from "@/lib/billing-supabase";
 import { getPrinterStorageKey } from "@/lib/print/printer-types";
 
+function dateFromQuery(value?: string) {
+  const date = value ? new Date(`${value}T00:00:00`) : new Date();
+  return Number.isNaN(date.getTime()) ? new Date() : date;
+}
+
 export default async function PosPage({
   searchParams,
 }: {
-  searchParams: Promise<{ panel?: string; error?: string; saved?: string }>;
+  searchParams: Promise<{ panel?: string; error?: string; saved?: string; from?: string; to?: string }>;
 }) {
   const session = await getSession();
   if (!session) return null;
   const organizationId = session.organizationId;
   const query = await searchParams;
-  const panels = ["stock", "patients", "users", "settings", "categories", "printers"] as const;
+  const panels = ["stock", "patients", "users", "settings", "categories", "printers", "sales"] as const;
   const initialPanel = panels.find((panel) => panel === query.panel);
-  const [servicesResult, medicinesResult, productsResult, patientsResult, allPatientsResult, methodsResult, settings, movementsResult, ownersResult, staffResult, suppliersResult, categoriesResult, subscriptionResult] = await Promise.all([
+  const salesFrom = startOfDay(dateFromQuery(query.from));
+  const salesTo = endOfDay(dateFromQuery(query.to));
+  const [servicesResult, medicinesResult, productsResult, patientsResult, allPatientsResult, methodsResult, settings, movementsResult, ownersResult, staffResult, suppliersResult, categoriesResult, subscriptionResult, salesResult] = await Promise.all([
     supabaseAdmin().from("services").select("id,name,price,category").eq("organization_id", organizationId).eq("active", true).order("name"),
     supabaseAdmin().from("medications").select("id,name,category,generic_name,manufacturer,formulation,strength,unit,pack_size,cost_price,selling_price,reorder_level,supplier_id,prescription_required,medication_batches(*)").eq("organization_id", organizationId).eq("active", true).order("name"),
     supabaseAdmin().from("products").select("id,sku,barcode,brand,name,category,cost_price,selling_price,reorder_level,supplier_id").eq("organization_id", organizationId).eq("active", true).order("name"),
@@ -33,10 +40,16 @@ export default async function PosPage({
     supabaseAdmin().from("suppliers").select("id,name").eq("organization_id", organizationId).order("name"),
     supabaseAdmin().from("inventory_categories").select("id,name").eq("organization_id", organizationId).order("name"),
     billingSupabaseAdmin().from("subscriptions").select("status,current_period_end").eq("organization_id", organizationId).maybeSingle(),
+    initialPanel === "sales"
+      ? supabaseAdmin().from("sales").select("id,receipt_number,total,created_at,status")
+        .eq("organization_id", organizationId).gte("created_at", salesFrom.toISOString()).lte("created_at", salesTo.toISOString())
+        .order("created_at", { ascending: false })
+      : Promise.resolve({ data: null, error: null }),
   ]);
-  for (const result of [servicesResult, medicinesResult, productsResult, patientsResult, allPatientsResult, methodsResult, movementsResult, ownersResult, staffResult, suppliersResult, categoriesResult, subscriptionResult]) {
+  for (const result of [servicesResult, medicinesResult, productsResult, patientsResult, allPatientsResult, methodsResult, movementsResult, ownersResult, staffResult, suppliersResult, categoriesResult, subscriptionResult, salesResult]) {
     throwDatabaseError(result.error);
   }
+  const dailySales = fromDatabase<{ id: string; receiptNumber: string; total: number; createdAt: Date; status: string }[]>(salesResult.data ?? []);
   const services = fromDatabase<{ id: string; name: string; price: number; category: string }[]>(servicesResult.data ?? []);
   const medicines = fromDatabase<{
     id: string;
@@ -196,6 +209,9 @@ export default async function PosPage({
         initialPanel,
         error: query.error,
         saved: query.saved === "1",
+        dailySales,
+        salesFrom: toDateInput(salesFrom),
+        salesTo: toDateInput(salesTo),
         canStockTake: session.role === "VET" || session.role === "SUPER_ADMIN",
         owners,
         patients: allPatients.map((patient) => ({

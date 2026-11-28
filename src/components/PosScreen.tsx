@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { Bell, Boxes, ChevronDown, ChevronLeft, ChevronRight, Grid2X2, Package, PawPrint, Pill, Search, ShoppingCart, Stethoscope, UserRound, X } from "lucide-react";
+import { Bell, Boxes, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Grid2X2, Package, PawPrint, Pill, Search, ShoppingCart, Stethoscope, UserRound, X } from "lucide-react";
 import { formatMoney } from "@/lib/money";
 import { checkoutAction, savePatientPosNoteAction } from "@/server/actions";
 import { PrinterService } from "@/lib/print/printer-service";
@@ -78,9 +78,12 @@ export function PosScreen({
   categories: PosCategory[];
   subscription: Subscription;
   management: {
-    initialPanel?: "stock" | "patients" | "users" | "settings" | "categories" | "printers";
+    initialPanel?: "stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales";
     error?: string;
     saved?: boolean;
+    dailySales: { id: string; receiptNumber: string; total: number; createdAt: Date; status: string }[];
+    salesFrom: string;
+    salesTo: string;
     owners: { id: string; fullName: string; mobile: string | null }[];
     patients: { id: string; name: string; label: string }[];
     kennelStays: {
@@ -134,14 +137,26 @@ export function PosScreen({
   const [error, setError] = useState("");
   const [customName, setCustomName] = useState("Consultation");
   const [customFee, setCustomFee] = useState("");
-  const [drawerSection, setDrawerSection] = useState<"stock" | "patients" | "users" | "settings" | "categories" | "printers">(management.initialPanel ?? "stock");
+  const [drawerSection, setDrawerSection] = useState<"stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales">(management.initialPanel ?? "stock");
   const [drawerOpen, setDrawerOpen] = useState(Boolean(management.initialPanel));
   const [online, setOnline] = useState(true);
   const [saleError, setSaleError] = useState("");
   const [saleMessage, setSaleMessage] = useState("");
+  const [saleToast, setSaleToast] = useState<{ receiptNumber: string; total: number; method: string } | null>(null);
   const [saleRecordLink, setSaleRecordLink] = useState("");
   const [receiptLink, setReceiptLink] = useState("");
   const [savingSale, setSavingSale] = useState(false);
+
+  useEffect(() => {
+    setDrawerSection(management.initialPanel ?? "stock");
+    setDrawerOpen(Boolean(management.initialPanel));
+  }, [management.initialPanel]);
+
+  useEffect(() => {
+    if (!saleToast) return;
+    const timer = window.setTimeout(() => setSaleToast(null), 6500);
+    return () => window.clearTimeout(timer);
+  }, [saleToast]);
 
   useEffect(() => {
     async function handlePrinterMessage(event: MessageEvent) {
@@ -261,6 +276,7 @@ export function PosScreen({
     }
     setSaleError("");
     setSaleMessage("");
+    setSaleToast(null);
     setSaleRecordLink("");
     setReceiptLink("");
     const paymentAmount = Number(received);
@@ -305,6 +321,9 @@ export function PosScreen({
     setSaleMessage(
       `${formatMoney(paymentAmount, symbol)} ${method === "Cash" ? "received" : "paid"} via ${method} recorded for ${result.receiptNumber}.`,
     );
+    if (canManage) {
+      setSaleToast({ receiptNumber: result.receiptNumber, total, method });
+    }
     setSaleRecordLink(`/sales/${result.saleId}`);
     setCart([]);
     setReceived("");
@@ -493,6 +512,16 @@ export function PosScreen({
   const cartCount = cart.reduce((count, line) => count + line.quantity, 0);
   return (
     <div className="pos-screen">
+      {canManage && saleToast ? (
+        <div className="pos-sale-toast" role="status" aria-live="polite">
+          <CheckCircle2 size={20} aria-hidden="true" />
+          <span className="pos-sale-toast-copy">
+            <strong>Sale recorded in this practice</strong>
+            <span>{saleToast.receiptNumber} · {formatMoney(saleToast.total, symbol)} via {saleToast.method}</span>
+          </span>
+          <button type="button" aria-label="Dismiss sale notification" onClick={() => setSaleToast(null)}><X size={17} aria-hidden="true" /></button>
+        </div>
+      ) : null}
       <div className="pos-toolbar">
         <div className="pos-brand">
           <img src="/vetkonnect-logo.png" alt="" />
@@ -525,6 +554,9 @@ export function PosScreen({
         open={drawerOpen}
         section={drawerSection}
         printerStorageKey={printerStorageKey}
+        dailySales={management.dailySales}
+        salesFrom={management.salesFrom}
+        salesTo={management.salesTo}
         onClose={() => setDrawerOpen(false)}
         onOpen={(section) => { setDrawerSection(section); setDrawerOpen(true); }}
         canManage={canManage}
@@ -640,16 +672,27 @@ export function PosScreen({
                 </select>
               </label>
               <div className="pos-cart-lines">
-                {cart.length ? cart.map((line) => (
-                  <div key={line.key} className="cart-line">
-                    <span className="stack"><span className="row-title">{line.name}</span><span className="row-meta">{formatMoney(line.price * line.quantity, symbol)}</span></span>
-                    <span className="stepper">
-                      <button type="button" aria-label={`Decrease ${line.name}`} onClick={() => changeQty(line.key, line.quantity - 1)}>−</button>
-                      <b>{line.quantity}</b>
-                      <button type="button" aria-label={`Increase ${line.name}`} onClick={() => changeQty(line.key, line.quantity + 1)}>+</button>
-                    </span>
-                  </div>
-                )) : <p className="pos-cart-empty">Your order is empty.</p>}
+                {cart.length ? cart.map((line) => {
+                  const Icon = line.itemType === "MEDICATION" ? Pill : line.itemType === "PRODUCT" ? Package : Stethoscope;
+                  const kind = line.itemType === "MEDICATION" ? "Medication" : line.itemType === "PRODUCT" ? "Product" : "Service";
+                  return (
+                    <div key={line.key} className="cart-line">
+                      <div className="cart-line-heading">
+                        <span className="cart-line-icon"><Icon size={17} aria-hidden="true" /></span>
+                        <span className="cart-line-copy">
+                          <span className="row-title">{line.name}</span>
+                          <span className="row-meta">{kind} · {formatMoney(line.price, symbol)} each</span>
+                        </span>
+                        <strong className="cart-line-total">{formatMoney(line.price * line.quantity, symbol)}</strong>
+                      </div>
+                      <span className="stepper">
+                        <button type="button" aria-label={`Decrease ${line.name}`} onClick={() => changeQty(line.key, line.quantity - 1)}>−</button>
+                        <b>{line.quantity}</b>
+                        <button type="button" aria-label={`Increase ${line.name}`} onClick={() => changeQty(line.key, line.quantity + 1)}>+</button>
+                      </span>
+                    </div>
+                  );
+                }) : <p className="pos-cart-empty">Your order is empty.</p>}
               </div>
               <div className="pos-payment-details">
                 <div className="seg pos-payment-methods" aria-label="Payment method">

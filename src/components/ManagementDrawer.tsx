@@ -83,7 +83,7 @@ type Settings = {
   receiptFooter: string | null;
   whatsappReceiptsEnabled: boolean;
 };
-type Section = "stock" | "patients" | "users" | "settings" | "categories" | "printers";
+type Section = "stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales";
 
 export function ManagementDrawer({
   open,
@@ -92,6 +92,9 @@ export function ManagementDrawer({
   onOpen,
   canManage,
   printerStorageKey,
+  dailySales,
+  salesFrom,
+  salesTo,
   canStockTake,
   categories,
   subscription,
@@ -112,6 +115,9 @@ export function ManagementDrawer({
   onOpen: (section: Section) => void;
   canManage: boolean;
   printerStorageKey: string;
+  dailySales: { id: string; receiptNumber: string; total: number; createdAt: Date; status: string }[];
+  salesFrom: string;
+  salesTo: string;
   canStockTake: boolean;
   categories: Category[];
   subscription: Subscription;
@@ -144,6 +150,8 @@ export function ManagementDrawer({
     const query = patientQuery.trim().toLowerCase();
     return query ? patients.filter((patient) => `${patient.name} ${patient.label}`.toLowerCase().includes(query)) : patients;
   }, [patientQuery, patients]);
+  const completedSales = dailySales.filter((sale) => sale.status === "COMPLETED");
+  const salesSymbol = settings?.currencySymbol ?? "$";
 
   if (!open) return null;
 
@@ -154,6 +162,7 @@ export function ManagementDrawer({
     settings: "Practice settings",
     categories: "Stock categories",
     printers: "Printer Setup",
+    sales: "Daily sales",
   }[section];
 
   return (
@@ -186,8 +195,9 @@ export function ManagementDrawer({
           {canManage ? <button type="button" className={section === "printers" ? "active" : ""} onClick={() => onOpen("printers")}><Printer size={16} />Printer</button> : null}
         </nav>
         <nav className="management-quicklinks" aria-label="Practice overview">
-          <Link href="/reports?type=daily">Daily sales</Link>
+          <Link href="/pos?panel=sales" onClick={() => onOpen("sales")}>Daily sales</Link>
           <Link href="/owners">Clients</Link>
+          <Link href="/clients-onboarding">Clientelle</Link>
           {canManage ? <Link href="/admin/practices">Linked practices</Link> : null}
         </nav>
         <div className="management-content">
@@ -372,6 +382,13 @@ export function ManagementDrawer({
                         <label className="field"><span>Reorder level</span><input name="reorderLevel" type="number" min="0" step="any" defaultValue={editingItem?.itemType === "PRODUCT" ? editingItem.reorderLevel : 0} required /></label>
                         <label className="field"><span>Supplier</span><select name="supplierId" defaultValue={editingItem?.itemType === "PRODUCT" ? editingItem.supplierId ?? "" : ""}><option value="">No supplier</option>{suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></label>
                       </div>
+                      {editingItem?.itemType === "PRODUCT" ? (
+                        <>
+                          <label className="field"><span>On-hand quantity</span><input name="stockOnHand" type="number" min="0" step="any" defaultValue={editingItem.stockOnHand ?? 0} required /></label>
+                          <label className="field"><span>Reason for stock change</span><input name="stockReason" placeholder="Required if the quantity changes" /></label>
+                          <p className="management-empty">The entered quantity is recorded as a stock adjustment.</p>
+                        </>
+                      ) : null}
                       <button className="btn btn-primary" type="submit" disabled={!categories.length}>{editingItem?.itemType === "PRODUCT" ? "Save stock item" : "Add stock item"}</button>
                     </form>
                   ) : null}
@@ -591,6 +608,31 @@ export function ManagementDrawer({
                 <PrinterSetup storageKey={printerStorageKey} />
               </>
             ) : <p className="management-empty">Only a Super Admin can configure printers.</p>
+          ) : null}
+
+          {section === "sales" ? (
+            <section>
+              <h3>Daily sales</h3>
+              <form action="/pos" method="get" className="grid-2" style={{ marginBottom: 16 }}>
+                <input type="hidden" name="panel" value="sales" />
+                <label className="field"><span>From</span><input type="date" name="from" defaultValue={salesFrom} /></label>
+                <label className="field"><span>To</span><input type="date" name="to" defaultValue={salesTo} /></label>
+                <button className="btn" type="submit">Apply</button>
+              </form>
+              <p className="totals">
+                <span>Completed · {completedSales.length}</span>
+                <span>{formatMoney(completedSales.reduce((total, sale) => total + sale.total, 0), salesSymbol)}</span>
+              </p>
+              <div className="management-list">
+                {dailySales.map((sale) => (
+                  <div className="management-row" key={sale.id}>
+                    <span><strong>{sale.receiptNumber}</strong><small>{formatDateTime(sale.createdAt)} · {sale.status}</small></span>
+                    <b>{formatMoney(sale.total, salesSymbol)}</b>
+                  </div>
+                ))}
+                {!dailySales.length ? <p className="management-empty">No sales for this date range.</p> : null}
+              </div>
+            </section>
           ) : null}
         </div>
         <footer className="management-account">

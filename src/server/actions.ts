@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { hashPin, isFourDigitPin, verifyPin } from "@/lib/pin";
+import { SEXES, SPECIES } from "@/lib/constants";
 import { verifyPassword } from "@/lib/password";
 import { id } from "@/lib/ids";
 import { fromDatabase, supabaseAdmin, throwDatabaseError } from "@/lib/supabase-admin";
@@ -91,7 +92,7 @@ function redirectToPos(panel: string, error?: string): never {
   redirect(`/pos?panel=${panel}&${query}`);
 }
 
-export async function loginWithPin(pin: string, practiceCode: string) {
+export async function loginWithPin(pin: string, practiceCode: string, destination: "pos" | "clients-onboarding" = "pos") {
   const attemptKey = `pin-login:${practiceCode}`;
   const locked = attempts.get(attemptKey);
   if (locked && locked.until > Date.now()) {
@@ -130,7 +131,130 @@ export async function loginWithPin(pin: string, practiceCode: string) {
     entity: "User",
     entityId: user.id,
   });
-  redirect(user.role === "PLATFORM_ADMIN" ? "/platform" : "/pos");
+  redirect(user.role === "PLATFORM_ADMIN"
+    ? "/platform"
+    : destination === "clients-onboarding"
+      ? tenantUrl(organization.slug, "/clients-onboarding")
+      : "/pos");
+}
+
+export async function lockClientsOnboardingAction() {
+  const session = await getSession();
+  if (!session || session.role === "PLATFORM_ADMIN") redirect("/");
+  await clearSessionCookie();
+  redirect(tenantUrl(session.organizationSlug, "/clients-onboarding"));
+}
+
+export async function createClientsOnboardingRecords(input: {
+  owner: { fullName: string; mobile: string; email?: string; address?: string };
+  pets: { name: string; species: string; breed?: string; sex: string; dob?: string; estimatedAge?: string }[];
+}) {
+  const currentActor = await actor();
+  if (
+    !input
+    || typeof input !== "object"
+    || !input.owner
+    || typeof input.owner.fullName !== "string"
+    || typeof input.owner.mobile !== "string"
+    || (input.owner.email !== undefined && typeof input.owner.email !== "string")
+    || (input.owner.address !== undefined && typeof input.owner.address !== "string")
+    || !Array.isArray(input.pets)
+    || input.pets.some((pet) => !pet || typeof pet !== "object"
+      || typeof pet.name !== "string"
+      || typeof pet.species !== "string"
+      || typeof pet.sex !== "string"
+      || (pet.breed !== undefined && typeof pet.breed !== "string")
+      || (pet.dob !== undefined && typeof pet.dob !== "string")
+      || (pet.estimatedAge !== undefined && typeof pet.estimatedAge !== "string"))
+  ) {
+    return { ok: false as const, partial: false, error: "Enter valid client and pet details." };
+  }
+  const owner = {
+    fullName: input.owner.fullName.trim(),
+    mobile: input.owner.mobile.trim(),
+    email: input.owner.email?.trim() ?? "",
+    address: input.owner.address?.trim() ?? "",
+  };
+  if (owner.fullName.length < 2 || owner.fullName.length > 120) {
+    return { ok: false as const, partial: false, error: "Enter the client's full name." };
+  }
+  if (owner.mobile.length < 7 || owner.mobile.length > 30) {
+    return { ok: false as const, partial: false, error: "Enter a valid phone number." };
+  }
+  if (owner.email.length > 254 || (owner.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(owner.email))) {
+    return { ok: false as const, partial: false, error: "Enter a valid email address." };
+  }
+  if (owner.address.length > 500) {
+    return { ok: false as const, partial: false, error: "The address is too long." };
+  }
+  if (!Array.isArray(input.pets) || input.pets.length < 1 || input.pets.length > 8) {
+    return { ok: false as const, partial: false, error: "Add between one and eight pets." };
+  }
+
+  const pets = input.pets.map((pet) => ({
+    name: pet.name.trim(),
+    species: pet.species,
+    breed: pet.breed?.trim() ?? "",
+    sex: pet.sex,
+    dob: pet.dob?.trim() ?? "",
+    estimatedAge: pet.estimatedAge?.trim() ?? "",
+  }));
+  for (const pet of pets) {
+    if (!pet.name || pet.name.length > 80) {
+      return { ok: false as const, partial: false, error: "Each pet needs a name of 80 characters or fewer." };
+    }
+    if (!SPECIES.includes(pet.species as (typeof SPECIES)[number])) {
+      return { ok: false as const, partial: false, error: "Choose a valid species for each pet." };
+    }
+    if (!SEXES.includes(pet.sex as (typeof SEXES)[number])) {
+      return { ok: false as const, partial: false, error: "Choose a valid sex for each pet." };
+    }
+    if (pet.breed.length > 120 || pet.estimatedAge.length > 80) {
+      return { ok: false as const, partial: false, error: "Pet details are too long." };
+    }
+    if (pet.dob) {
+      const date = new Date(`${pet.dob}T00:00:00.000Z`);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(pet.dob) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== pet.dob || date > new Date()) {
+        return { ok: false as const, partial: false, error: `Enter a valid date of birth for ${pet.name}.` };
+      }
+    }
+  }
+
+  let savedOwner: Awaited<ReturnType<typeof createOwner>>;
+  try {
+    savedOwner = await createOwner(currentActor, owner);
+  } catch (error) {
+    console.error("Client onboarding could not save the client record.", error);
+    return { ok: false as const, partial: false, error: "Could not save the client details. Please try again." };
+  }
+
+  const savedPetNames: string[] = [];
+  for (const pet of pets) {
+    try {
+      await createPatient(currentActor, {
+        ownerId: savedOwner.id,
+        name: pet.name,
+        species: pet.species,
+        breed: pet.breed,
+        sex: pet.sex,
+        dob: pet.dob,
+        estimatedAge: pet.estimatedAge,
+      });
+      savedPetNames.push(pet.name);
+    } catch (error) {
+      console.error("Client onboarding could not save all pet records.", error);
+      return {
+        ok: false as const,
+        partial: true,
+        error: `Client saved. ${savedPetNames.length} of ${pets.length} pets were added; please ask a staff member to finish this registration.`,
+      };
+    }
+  }
+
+  revalidatePath("/pos");
+  revalidatePath("/patients");
+  revalidatePath("/owners");
+  return { ok: true as const, ownerName: savedOwner.fullName, petNames: savedPetNames };
 }
 
 export async function loginPlatformAdmin(formData: FormData) {
@@ -611,6 +735,77 @@ export async function createOwnerAction(formData: FormData) {
   } catch (error) {
     bubble(error);
     redirect(`/owners/new?error=${encodeURIComponent(error instanceof Error ? error.message : "Could not save")}`);
+  }
+}
+
+export async function createClientOnboardingAction(input: {
+  owner: { fullName: string; mobile: string; email?: string; address?: string };
+  pets: { name: string; species: string; breed?: string; sex: string; dob?: string; estimatedAge?: string }[];
+}) {
+  const user = await actor();
+  if (!input || typeof input !== "object" || !input.owner || !Array.isArray(input.pets)) {
+    return { ok: false as const, error: "Enter the client and pet details." };
+  }
+  const owner = {
+    fullName: typeof input.owner.fullName === "string" ? input.owner.fullName.trim() : "",
+    mobile: typeof input.owner.mobile === "string" ? input.owner.mobile.trim() : "",
+    email: typeof input.owner.email === "string" ? input.owner.email.trim() : "",
+    address: typeof input.owner.address === "string" ? input.owner.address.trim() : "",
+  };
+  if (owner.fullName.length < 2 || owner.fullName.length > 120 || owner.mobile.length < 7 || owner.mobile.length > 30) {
+    return { ok: false as const, error: "Enter a valid client name and mobile number." };
+  }
+  if (owner.email.length > 254 || owner.address.length > 300) {
+    return { ok: false as const, error: "Some client details are too long." };
+  }
+  if (input.pets.length < 1 || input.pets.length > 8) {
+    return { ok: false as const, error: "Add between one and eight pets." };
+  }
+  const pets = input.pets.map((pet) => ({
+    name: typeof pet?.name === "string" ? pet.name.trim() : "",
+    species: typeof pet?.species === "string" ? pet.species : "",
+    breed: typeof pet?.breed === "string" ? pet.breed.trim() : "",
+    sex: typeof pet?.sex === "string" ? pet.sex : "",
+    dob: typeof pet?.dob === "string" ? pet.dob : "",
+    estimatedAge: typeof pet?.estimatedAge === "string" ? pet.estimatedAge.trim() : "",
+  }));
+  if (pets.some((pet) =>
+    !pet.name || pet.name.length > 100 ||
+    !SPECIES.some((species) => species === pet.species) ||
+    !SEXES.some((sex) => sex === pet.sex) ||
+    pet.breed.length > 100 ||
+    pet.estimatedAge.length > 40 ||
+    (pet.dob !== "" && (!/^\d{4}-\d{2}-\d{2}$/.test(pet.dob) || Number.isNaN(new Date(`${pet.dob}T00:00:00`).getTime()))),
+  )) {
+    return { ok: false as const, error: "Check each pet's name, species, sex, and date of birth." };
+  }
+
+  let ownerName = "";
+  const savedPetNames: string[] = [];
+  try {
+    const savedOwner = await createOwner(user, owner);
+    ownerName = savedOwner.fullName;
+    for (const pet of pets) {
+      await createPatient(user, {
+        ownerId: savedOwner.id,
+        ...pet,
+      });
+      savedPetNames.push(pet.name);
+    }
+    revalidatePath("/owners");
+    revalidatePath("/patients");
+    revalidatePath("/pos");
+    return { ok: true as const, ownerName, petNames: savedPetNames };
+  } catch (error) {
+    bubble(error);
+    const message = error instanceof Error ? error.message : "Could not save the client details.";
+    return {
+      ok: false as const,
+      error: ownerName
+        ? `Client ${ownerName} and ${savedPetNames.length} pet(s) were saved, but the rest could not be completed. ${message}`
+        : message,
+      partial: Boolean(ownerName),
+    };
   }
 }
 
@@ -1281,7 +1476,16 @@ export async function saveServiceAction(formData: FormData) {
 export async function saveProductAction(formData: FormData) {
   const user = await actor();
   try {
-    await saveProduct(user, {
+    const stockCountSubmitted = formData.has("stockOnHand");
+    const stockOnHand = stockCountSubmitted ? num(formData, "stockOnHand") : null;
+    if (stockCountSubmitted && user.role !== "SUPER_ADMIN") {
+      throw new Error("Only a Super Admin can update stock while editing a product.");
+    }
+    if (stockCountSubmitted && (stockOnHand === null || stockOnHand < 0)) {
+      throw new Error("Enter a valid on-hand quantity.");
+    }
+
+    const product = await saveProduct(user, {
       id: text(formData, "id") || undefined,
       sku: text(formData, "sku"),
       barcode: text(formData, "barcode"),
@@ -1294,6 +1498,20 @@ export async function saveProductAction(formData: FormData) {
       supplierId: text(formData, "supplierId"),
       active: formData.get("active") === "on",
     });
+    if (stockCountSubmitted && stockOnHand !== null) {
+      try {
+        await adjustStock(user, {
+          itemType: "PRODUCT",
+          itemId: product.id,
+          actual: stockOnHand,
+          reason: text(formData, "stockReason"),
+        });
+        revalidatePath("/stock-take");
+        revalidatePath("/inventory");
+      } catch (error) {
+        throw new Error(`Product details were saved, but inventory was not updated: ${error instanceof Error ? error.message : "Could not adjust stock."}`);
+      }
+    }
     redirectToPos("stock");
   } catch (error) {
     bubble(error);

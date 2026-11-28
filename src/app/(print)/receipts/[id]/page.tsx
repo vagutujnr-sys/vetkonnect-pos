@@ -29,15 +29,16 @@ export default async function ReceiptPage({
     id: string; receiptNumber: string; staffId: string; patientId: string | null; ownerId: string | null;
     createdAt: Date; total: number; status: string;
   }>(saleData);
-  const [settings, itemsResult, paymentsResult, staffResult, patientResult, currentUserResult] = await Promise.all([
+  const [settings, itemsResult, paymentsResult, staffResult, patientResult, currentUserResult, organizationResult] = await Promise.all([
     getClinicSettings(),
     client.from("sale_items").select("*").eq("organization_id", session.organizationId).eq("sale_id", sale.id),
     client.from("payments").select("*").eq("organization_id", session.organizationId).eq("sale_id", sale.id),
     client.from("users").select("name").eq("organization_id", session.organizationId).eq("id", sale.staffId).maybeSingle(),
     sale.patientId ? client.from("patients").select("id,name,owner_id").eq("organization_id", session.organizationId).eq("id", sale.patientId).maybeSingle() : Promise.resolve({ data: null, error: null }),
     client.from("users").select("branch_id").eq("organization_id", session.organizationId).eq("id", session.id).maybeSingle(),
+    client.from("organizations").select("logo_url").eq("id", session.organizationId).maybeSingle(),
   ]);
-  for (const result of [itemsResult, paymentsResult, staffResult, patientResult, currentUserResult]) throwDatabaseError(result.error);
+  for (const result of [itemsResult, paymentsResult, staffResult, patientResult, currentUserResult, organizationResult]) throwDatabaseError(result.error);
   const items = fromDatabase<{ id: string; name: string; quantity: number; lineTotal: number }[]>(itemsResult.data ?? []);
   const payments = fromDatabase<{ method: string; received: number | null; changeGiven: number | null; reference: string | null }[]>(paymentsResult.data ?? []);
   const staff = staffResult.data ? fromDatabase<{ name: string }>(staffResult.data) : null;
@@ -48,10 +49,14 @@ export default async function ReceiptPage({
     : { data: null, error: null };
   throwDatabaseError(ownerResult.error);
   const owner = ownerResult.data ? fromDatabase<{ fullName: string }>(ownerResult.data) : null;
+  const clinicLogoUrl = organizationResult.data
+    ? fromDatabase<{ logoUrl: string | null }>(organizationResult.data).logoUrl
+    : null;
   const symbol = settings?.currencySymbol ?? "$";
   const payment = payments[0];
   const a4 = query.format === "a4";
   const receipt = {
+    logoUrl: clinicLogoUrl || "/logo.png",
     clinicName: settings?.clinicName ?? "VetKonnect POS",
     address: settings?.address ?? "",
     phone: settings?.phone ?? "",
@@ -100,10 +105,10 @@ export default async function ReceiptPage({
           </button>
         ) : null}
         <Link className="receipt-format-link" href={a4 ? `/receipts/${sale.id}` : `/receipts/${sale.id}?format=a4`}>{a4 ? "Thermal receipt" : "A4 receipt"}</Link>
-        {!a4 ? <p className="receipt-printer-hint">Bluetooth is the default for POS receipts. The first print opens printer selection if none is saved; use the system print dialog as a fallback.</p> : null}
+        {!a4 ? <p className="receipt-printer-hint">Print and Reprint use Bluetooth. Use Connect printer to select and save a printer; system print options are below.</p> : null}
       </div>
       <article className={a4 ? "receipt a4" : "receipt"}>
-        <img className="receipt-logo" src="/logo.png" alt="" />
+        <img className="receipt-logo" src={clinicLogoUrl || "/logo.png"} alt="" />
         <h1 className="center receipt-clinic-name" style={{ fontSize: a4 ? "1.4rem" : "1rem" }}>{settings?.clinicName}</h1>
         <p className="center receipt-address">{settings?.address}{settings?.phone ? ` · ${settings.phone}` : ""}</p>
         <p>{sale.receiptNumber}<br />{formatDateTime(sale.createdAt)}</p>
