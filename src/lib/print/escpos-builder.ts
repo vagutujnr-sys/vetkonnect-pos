@@ -2,7 +2,6 @@ import type { CharacterEncoding, PrinterConfig, TextAlignment } from "./printer-
 
 export type EscPosReceipt = {
   clinicName: string;
-  logoUrl?: string;
   address: string;
   phone: string;
   receiptNumber: string;
@@ -161,52 +160,8 @@ export function buildTestReceipt(config: PrinterConfig) {
     .finish(config.supportsCut);
 }
 
-async function addLogo(builder: EscPosBuilder, logoUrl: string) {
-  const image = new Image();
-  image.crossOrigin = "anonymous";
-  image.src = logoUrl;
-  try {
-    await image.decode();
-  } catch {
-    throw new Error("Could not load the clinic logo for thermal printing. Check that the logo is publicly accessible.");
-  }
-
-  const scale = Math.min(1, 384 / image.naturalWidth, 256 / image.naturalHeight);
-  const width = Math.max(1, Math.round(image.naturalWidth * scale));
-  const height = Math.max(1, Math.round(image.naturalHeight * scale));
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  if (!context) throw new Error("Could not prepare the clinic logo for thermal printing.");
-  context.fillStyle = "#fff";
-  context.fillRect(0, 0, width, height);
-  context.drawImage(image, 0, 0, width, height);
-
-  let pixels: Uint8ClampedArray;
-  try {
-    pixels = context.getImageData(0, 0, width, height).data;
-  } catch {
-    throw new Error("The clinic logo cannot be converted for thermal printing. Check its image permissions.");
-  }
-  const rowBytes = Math.ceil(width / 8);
-  const raster = new Uint8Array(rowBytes * height);
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      const pixel = (y * width + x) * 4;
-      const luminance = pixels[pixel] * 0.299 + pixels[pixel + 1] * 0.587 + pixels[pixel + 2] * 0.114;
-      if (luminance < 160) raster[y * rowBytes + Math.floor(x / 8)] |= 0x80 >> (x % 8);
-    }
-  }
-  builder.raster(width, height, raster).line();
-}
-
 export async function buildReceipt(receipt: EscPosReceipt, config: PrinterConfig) {
   const builder = new EscPosBuilder(config).initialize();
-  if (receipt.logoUrl) {
-    builder.align("center");
-    await addLogo(builder, receipt.logoUrl);
-  }
   builder.align("center").bold(true).line("VETKONNECT POS").bold(false);
   builder.wrapped(receipt.clinicName);
   if (receipt.address) builder.wrapped(receipt.address);

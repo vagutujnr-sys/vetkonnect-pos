@@ -10,13 +10,17 @@ import {
   checkInKennelPatientAction,
   checkOutKennelPatientAction,
   createOwnerAction,
+  deleteProductAction,
+  deleteSaleAction,
   removeInventoryCategoryAction,
+  saveSaleDateAction,
+  saveSaleFolioAction,
   signOut,
   switchLinkedPracticeAction,
 } from "@/server/actions";
 import { SEXES, SPECIES } from "@/lib/constants";
 import { formatMoney } from "@/lib/money";
-import { formatDate, formatDateTime } from "@/lib/dates";
+import { formatDate, formatDateTime, toDateInput } from "@/lib/dates";
 import { IntegrationIdField } from "./IntegrationIdField";
 import { PrinterSetup } from "./PrinterSetup";
 import {
@@ -137,6 +141,7 @@ export function ManagementDrawer({
   dailySales: {
     id: string;
     receiptNumber: string;
+    folioNumber: string | null;
     total: number;
     createdAt: Date;
     status: string;
@@ -186,6 +191,18 @@ export function ManagementDrawer({
   const [categoryMessage, setCategoryMessage] = useState("");
   const [categoryBusy, setCategoryBusy] = useState(false);
   const [selectedSaleId, setSelectedSaleId] = useState<string | null>(initialSaleId ?? null);
+  const [saleFolioNumber, setSaleFolioNumber] = useState("");
+  const [saleFolioError, setSaleFolioError] = useState("");
+  const [saleFolioSaved, setSaleFolioSaved] = useState("");
+  const [saleFolioBusy, setSaleFolioBusy] = useState(false);
+  const [saleDate, setSaleDate] = useState("");
+  const [saleDateError, setSaleDateError] = useState("");
+  const [saleDateSaved, setSaleDateSaved] = useState("");
+  const [saleDateBusy, setSaleDateBusy] = useState(false);
+  const [saleDeleteError, setSaleDeleteError] = useState("");
+  const [saleDeleteBusy, setSaleDeleteBusy] = useState(false);
+  const [productDeleteError, setProductDeleteError] = useState("");
+  const [productDeleteBusy, setProductDeleteBusy] = useState(false);
   const [selectedClientId, setSelectedClientId] = useState<string | null>(initialClientId ?? null);
   const [clientQuery, setClientQuery] = useState("");
   const [newClientOpen, setNewClientOpen] = useState(false);
@@ -209,8 +226,6 @@ export function ManagementDrawer({
       : clients;
   }, [clientQuery, clients]);
 
-  if (!open) return null;
-
   const title = {
     stock: "Stock management",
     patients: "Kennel management",
@@ -224,6 +239,96 @@ export function ManagementDrawer({
   }[section];
   const selectedSale = dailySales.find((sale) => sale.id === selectedSaleId);
   const selectedClient = clients.find((client) => client.id === selectedClientId);
+  useEffect(() => {
+    setSaleFolioNumber(selectedSale?.folioNumber ?? "");
+    setSaleFolioError("");
+    setSaleFolioSaved("");
+    setSaleDeleteError("");
+  }, [selectedSale?.id, selectedSale?.folioNumber]);
+  useEffect(() => {
+    setSaleDate(toDateInput(selectedSale?.createdAt));
+    setSaleDateError("");
+  }, [selectedSale?.id, selectedSale?.createdAt]);
+  useEffect(() => {
+    setSaleDateSaved("");
+  }, [selectedSale?.id]);
+
+  if (!open) return null;
+
+  async function saveSelectedSaleFolio(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedSale) return;
+    setSaleFolioError("");
+    setSaleFolioSaved("");
+    setSaleFolioBusy(true);
+    try {
+      const result = await saveSaleFolioAction(selectedSale.id, saleFolioNumber);
+      setSaleFolioNumber(result.folioNumber);
+      setSaleFolioSaved(result.folioNumber ? "Folio number saved." : "Folio number cleared.");
+      router.refresh();
+    } catch (error) {
+      setSaleFolioError(error instanceof Error ? error.message : "Could not save the Folio number.");
+    } finally {
+      setSaleFolioBusy(false);
+    }
+  }
+
+  async function saveSelectedSaleDate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedSale) return;
+    setSaleDateError("");
+    setSaleDateSaved("");
+    setSaleDateBusy(true);
+    try {
+      await saveSaleDateAction(selectedSale.id, saleDate);
+      setSaleDateSaved("Transaction date updated. The original time was preserved.");
+      router.replace(`/pos?panel=sales&saleId=${encodeURIComponent(selectedSale.id)}&from=${encodeURIComponent(saleDate)}&to=${encodeURIComponent(saleDate)}`);
+      router.refresh();
+    } catch (error) {
+      setSaleDateError(error instanceof Error ? error.message : "Could not update the transaction date.");
+    } finally {
+      setSaleDateBusy(false);
+    }
+  }
+
+  async function deleteSelectedSale() {
+    if (!selectedSale || !window.confirm(
+      `Permanently delete transaction ${selectedSale.receiptNumber}? Its payment and line items will be removed. Tracked stock will be restored unless the sale was already refunded. This cannot be undone.`,
+    )) return;
+    setSaleDeleteError("");
+    setSaleDeleteBusy(true);
+    try {
+      await deleteSaleAction(selectedSale.id);
+      setSelectedSaleId(null);
+      router.replace(`/pos?panel=sales&from=${encodeURIComponent(salesFrom)}&to=${encodeURIComponent(salesTo)}`);
+      router.refresh();
+    } catch (error) {
+      setSaleDeleteError(error instanceof Error ? error.message : "Could not delete the transaction.");
+    } finally {
+      setSaleDeleteBusy(false);
+    }
+  }
+
+  async function deleteEditedProduct() {
+    if (editingItem?.itemType !== "PRODUCT" || !window.confirm(
+      `Delete product "${editingItem.name}" from this practice's catalogue? Existing sale records will retain their saved item descriptions.`,
+    )) return;
+    setProductDeleteError("");
+    setProductDeleteBusy(true);
+    try {
+      const result = await deleteProductAction(editingItem.itemId);
+      if (!result.ok) {
+        setProductDeleteError(result.error);
+        return;
+      }
+      setEditingItem(null);
+      router.refresh();
+    } catch (error) {
+      setProductDeleteError(error instanceof Error ? error.message : "Could not delete the product.");
+    } finally {
+      setProductDeleteBusy(false);
+    }
+  }
 
   return (
     <div className="management-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
@@ -384,6 +489,7 @@ export function ManagementDrawer({
                     <button type="button" className={catalogType === "service" ? "active" : ""} onClick={() => { setEditingItem(null); setCatalogType("service"); }}>Service</button>
                   </div>
                   {editingItem ? <p className="management-empty">Editing {editingItem.name}. Update its details and save to stay on the POS.</p> : null}
+                  {productDeleteError ? <p className="management-inline-error" role="alert">{productDeleteError}</p> : null}
                   {!canManage ? <p className="management-empty">Only a Super Admin can change stock items.</p> : null}
                   {canManage && catalogType === "medication" ? (
                     <form action={saveMedicationAction} className="management-form">
@@ -449,7 +555,14 @@ export function ManagementDrawer({
                           <p className="management-empty">The entered quantity is recorded as a stock adjustment.</p>
                         </>
                       ) : null}
-                      <button className="btn btn-primary" type="submit" disabled={!categories.length}>{editingItem?.itemType === "PRODUCT" ? "Save stock item" : "Add stock item"}</button>
+                      <div className="management-product-actions">
+                        <button className="btn btn-primary" type="submit" disabled={!categories.length}>{editingItem?.itemType === "PRODUCT" ? "Save stock item" : "Add stock item"}</button>
+                        {editingItem?.itemType === "PRODUCT" ? (
+                          <button className="management-remove-button" type="button" disabled={productDeleteBusy} onClick={() => void deleteEditedProduct()}>
+                            <Trash2 size={16} /><span>{productDeleteBusy ? "Deleting…" : "Delete product"}</span>
+                          </button>
+                        ) : null}
+                      </div>
                     </form>
                   ) : null}
                   {canManage && catalogType === "service" ? (
@@ -637,6 +750,7 @@ export function ManagementDrawer({
                   <div className="management-row" key={category.value}>
                     <span><strong>{category.label}</strong><small>POS category</small></span>
                     <button type="button" className="management-remove-button" disabled={categoryBusy} aria-label={`Remove ${category.label}`} onClick={async () => {
+                      if (!window.confirm(`Remove the "${category.label}" category? Categories currently assigned to products or medicine cannot be removed.`)) return;
                       setCategoryError("");
                       setCategoryMessage("");
                       setCategoryBusy(true);
@@ -676,7 +790,40 @@ export function ManagementDrawer({
                 <>
                   <button type="button" className="btn btn-quiet" onClick={() => setSelectedSaleId(null)}><ArrowLeft size={16} />Back to daily sales</button>
                   <h3>{selectedSale.receiptNumber}</h3>
-                  <p className="management-empty">{formatDateTime(selectedSale.createdAt)} · {selectedSale.status}</p>
+                  <p className="management-empty">
+                    {formatDateTime(selectedSale.createdAt)} · {selectedSale.status}
+                    {selectedSale.folioNumber ? ` · Folio # ${selectedSale.folioNumber}` : ""}
+                  </p>
+                  {saleDeleteError ? <p className="management-inline-error" role="alert">{saleDeleteError}</p> : null}
+                  {canManage ? (
+                    <>
+                      <form className="management-form management-folio-form" onSubmit={(event) => void saveSelectedSaleFolio(event)}>
+                        <label className="field">
+                          <span>Folio # from the physical receipt book</span>
+                          <input
+                            value={saleFolioNumber}
+                            onChange={(event) => { setSaleFolioNumber(event.target.value); setSaleFolioError(""); setSaleFolioSaved(""); }}
+                            maxLength={40}
+                            placeholder="Optional"
+                          />
+                        </label>
+                        <small className="management-field-note">Internal transaction reference only; it is not printed on the receipt.</small>
+                        {saleFolioError ? <p className="management-inline-error" role="alert">{saleFolioError}</p> : null}
+                        {saleFolioSaved ? <p className="management-inline-success" role="status">{saleFolioSaved}</p> : null}
+                        <button className="btn" type="submit" disabled={saleFolioBusy}>{saleFolioBusy ? "Saving…" : "Save Folio #"}</button>
+                      </form>
+                      <form className="management-form management-date-form" onSubmit={(event) => void saveSelectedSaleDate(event)}>
+                        <label className="field">
+                          <span>Transaction date</span>
+                          <input type="date" value={saleDate} onChange={(event) => { setSaleDate(event.target.value); setSaleDateError(""); setSaleDateSaved(""); }} required />
+                        </label>
+                        <small className="management-field-note">Changes the date used in sales history and reports. The original time is preserved.</small>
+                        {saleDateError ? <p className="management-inline-error" role="alert">{saleDateError}</p> : null}
+                        {saleDateSaved ? <p className="management-inline-success" role="status">{saleDateSaved}</p> : null}
+                        <button className="btn" type="submit" disabled={saleDateBusy}>{saleDateBusy ? "Saving…" : "Save transaction date"}</button>
+                      </form>
+                    </>
+                  ) : null}
                   <div className="management-list">
                     {selectedSale.items.map((item) => (
                       <div className="management-row" key={item.id}>
@@ -693,6 +840,11 @@ export function ManagementDrawer({
                       {payment.changeGiven != null && payment.changeGiven > 0 ? ` · Change ${formatMoney(payment.changeGiven, salesSymbol)}` : ""}
                     </p>
                   ))}
+                  {canManage ? (
+                    <button className="management-remove-button management-delete-transaction" type="button" disabled={saleDeleteBusy} onClick={() => void deleteSelectedSale()}>
+                      <Trash2 size={16} /><span>{saleDeleteBusy ? "Deleting transaction…" : "Delete transaction"}</span>
+                    </button>
+                  ) : null}
                 </>
               ) : (
                 <>
@@ -710,7 +862,7 @@ export function ManagementDrawer({
                   <div className="management-list">
                     {dailySales.map((sale) => (
                       <button type="button" className="management-row" key={sale.id} onClick={() => setSelectedSaleId(sale.id)}>
-                        <span><strong>{sale.receiptNumber}</strong><small>{formatDateTime(sale.createdAt)} · {sale.status}</small></span>
+                        <span><strong>{sale.receiptNumber}</strong><small>{formatDateTime(sale.createdAt)} · {sale.status}{sale.folioNumber ? ` · Folio # ${sale.folioNumber}` : ""}</small></span>
                         <b>{formatMoney(sale.total, salesSymbol)}</b>
                       </button>
                     ))}

@@ -95,7 +95,7 @@ export default async function PosPage({
     supabaseAdmin().from("inventory_categories").select("id,name").eq("organization_id", organizationId).order("name"),
     billingSupabaseAdmin().from("subscriptions").select("status,current_period_end").eq("organization_id", organizationId).maybeSingle(),
     initialPanel === "sales"
-      ? supabaseAdmin().from("sales").select("id,receipt_number,total,created_at,status,items:sale_items(id,name,quantity,line_total),payments(method,received,change_given)")
+      ? supabaseAdmin().from("sales").select("id,receipt_number,folio_number,total,created_at,status,items:sale_items(id,name,quantity,line_total),payments(method,received,change_given)")
         .eq("organization_id", organizationId).gte("created_at", salesFrom.toISOString()).lte("created_at", salesTo.toISOString())
         .order("created_at", { ascending: false })
       : Promise.resolve({ data: null, error: null }),
@@ -106,6 +106,7 @@ export default async function PosPage({
   const dailySales = fromDatabase<{
     id: string;
     receiptNumber: string;
+    folioNumber: string | null;
     total: number;
     createdAt: Date;
     status: string;

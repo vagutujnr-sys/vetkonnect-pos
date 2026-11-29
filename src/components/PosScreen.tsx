@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { Bell, Boxes, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Grid2X2, Package, PawPrint, Pill, Search, ShoppingCart, Stethoscope, UserRound, X } from "lucide-react";
+import { Banknote, Bell, Boxes, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, FileText, Grid2X2, Package, PawPrint, Pill, Search, Stethoscope, UserRound, X } from "lucide-react";
 import { formatMoney } from "@/lib/money";
 import { toDateInput } from "@/lib/dates";
 import { checkoutAction, savePatientPosNoteAction } from "@/server/actions";
@@ -87,6 +87,7 @@ export function PosScreen({
     dailySales: {
       id: string;
       receiptNumber: string;
+      folioNumber: string | null;
       total: number;
       createdAt: Date;
       status: string;
@@ -662,9 +663,9 @@ export function PosScreen({
 
         <aside className={`pos-cart${cartDrawerOpen ? " drawer-open" : ""}`} aria-label="Current order">
           <header className="pos-cart-head">
-            <button type="button" className="pos-cart-toggle" aria-expanded={cartDrawerOpen} aria-controls="pos-cart-details" onClick={() => setCartDrawerOpen((open) => !open)}>
-              <span className="pos-cart-title"><ShoppingCart size={21} /><h2>Cart</h2></span>
-              <span className="pos-cart-count">{cartCount} {cartCount === 1 ? "item" : "items"}</span>
+            <button type="button" className="pos-cart-toggle" title={`${cartDrawerOpen ? "Close" : "Open"} cart and payment details`} aria-label={`${cartDrawerOpen ? "Close" : "Open"} cart and payment details, ${cartCount} ${cartCount === 1 ? "item" : "items"}`} aria-expanded={cartDrawerOpen} aria-controls="pos-cart-details" onClick={() => setCartDrawerOpen((open) => !open)}>
+              <span className="pos-cart-title"><Banknote size={21} aria-hidden="true" /><h2>Cart</h2></span>
+              <span className="pos-cart-count">{cartCount}<span className="pos-cart-count-label">{cartCount === 1 ? "item" : "items"}</span></span>
               <ChevronDown className="pos-cart-chevron" size={19} aria-hidden="true" />
             </button>
           </header>
@@ -687,28 +688,33 @@ export function PosScreen({
                   {management.owners.map((owner) => <option key={owner.id} value={owner.id}>{owner.fullName}{owner.mobile ? ` · ${owner.mobile}` : ""}</option>)}
                 </select>
               </label>
-              {canCustom ? (
-                <button
-                  type="button"
-                  className="btn btn-quiet btn-block"
-                  disabled={!patientId}
-                  onClick={() => { setPatientNoteError(""); setPatientNotesOpen(true); }}
-                >
-                  {patientId ? `Patient notes · ${patients.find((patient) => patient.id === patientId)?.name ?? "Selected patient"}` : "Select a patient for notes"}
-                </button>
-              ) : null}
-              <label className="pos-pet-select">
-                <span>Pet info</span>
-                <select value={patientId} onChange={(event) => {
-                  const nextPatientId = event.target.value;
-                  setPatientId(nextPatientId);
-                  const nextPatient = patients.find((patient) => patient.id === nextPatientId);
-                  if (nextPatient?.ownerId) setOwnerId(nextPatient.ownerId);
-                }}>
-                  <option value="">Walk-in / no patient</option>
-                  {patients.filter((patient) => !ownerId || patient.ownerId === ownerId).map((patient) => <option key={patient.id} value={patient.id}>{patient.label}</option>)}
-                </select>
-              </label>
+              <div className="pos-pet-row">
+                <label className="pos-pet-select">
+                  <span>Pet info</span>
+                  <select value={patientId} onChange={(event) => {
+                    const nextPatientId = event.target.value;
+                    setPatientId(nextPatientId);
+                    const nextPatient = patients.find((patient) => patient.id === nextPatientId);
+                    if (nextPatient?.ownerId) setOwnerId(nextPatient.ownerId);
+                  }}>
+                    <option value="">Walk-in / no patient</option>
+                    {patients.filter((patient) => !ownerId || patient.ownerId === ownerId).map((patient) => <option key={patient.id} value={patient.id}>{patient.label}</option>)}
+                  </select>
+                </label>
+                {canCustom ? (
+                  <button
+                    type="button"
+                    className="pos-patient-notes-button"
+                    title={patientId ? "Add patient notes" : "Select a pet to add patient notes"}
+                    aria-label="Patient notes"
+                    disabled={!patientId}
+                    onClick={() => { setPatientNoteError(""); setPatientNotesOpen(true); }}
+                  >
+                    <FileText size={14} aria-hidden="true" />
+                    <span>Notes</span>
+                  </button>
+                ) : null}
+              </div>
               <div className="pos-cart-lines">
                 {cart.length ? cart.map((line) => {
                   const Icon = line.itemType === "MEDICATION" ? Pill : line.itemType === "PRODUCT" ? Package : Stethoscope;

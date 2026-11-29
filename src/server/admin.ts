@@ -226,6 +226,19 @@ export async function saveProduct(
   return product;
 }
 
+export async function removeProduct(actor: Actor, productId: string) {
+  if (actor.role !== "SUPER_ADMIN") throw new Error("Only a Super Admin can delete products.");
+  const idToDelete = productId.trim();
+  if (!idToDelete) throw new Error("Choose a product to delete.");
+  const { error } = await supabaseAdmin().rpc("delete_catalog_product", {
+    p_product_id: idToDelete,
+    p_organization_id: actor.organizationId,
+    p_branch_id: actor.branchId,
+    p_user_id: actor.id,
+  });
+  throwDatabaseError(error);
+}
+
 export async function saveInventoryCategory(actor: Actor, rawName: string) {
   if (actor.role !== "SUPER_ADMIN") throw new Error("Only a Super Admin can manage stock categories.");
   const name = rawName.trim();

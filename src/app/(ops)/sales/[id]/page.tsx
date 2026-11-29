@@ -28,6 +28,7 @@ export default async function SalePage({
     id: string;
     organizationId: string;
     receiptNumber: string;
+    folioNumber: string | null;
     createdAt: Date;
     status: string;
     staffId: string;
@@ -51,6 +52,7 @@ export default async function SalePage({
     <div>
       <h1>{sale.receiptNumber}</h1>
       <p className="sub">{formatDateTime(sale.createdAt)} · {sale.status} · {staff?.name}</p>
+      {sale.folioNumber ? <p className="sub">Folio # {sale.folioNumber}</p> : null}
       {error ? <p className="banner danger">{error}</p> : null}
       {sale.patient ? <p>{sale.patient.name} / {sale.patient.owner.fullName}</p> : null}
       <div className="list">

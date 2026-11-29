@@ -15,6 +15,7 @@ import {
   backupDatabase,
   removeDemoData,
   removeInventoryCategory,
+  removeProduct,
   saveMedication,
   saveInventoryCategory,
   savePrinter,
@@ -1173,6 +1174,70 @@ export async function refundAction(formData: FormData) {
   }
 }
 
+export async function saveSaleFolioAction(saleId: string, rawFolioNumber: string) {
+  const user = await actor();
+  if (user.role !== "SUPER_ADMIN") throw new Error("Only a Super Admin can set a Folio number.");
+  const folioNumber = rawFolioNumber.trim();
+  if (folioNumber.length > 40) throw new Error("Folio numbers must be 40 characters or fewer.");
+  const { data, error } = await supabaseAdmin().rpc("set_sale_folio_number", {
+    p_sale_id: saleId,
+    p_organization_id: user.organizationId,
+    p_branch_id: user.branchId,
+    p_user_id: user.id,
+    p_folio_number: folioNumber,
+  });
+  throwDatabaseError(error);
+  revalidatePath("/pos");
+  revalidatePath("/sales");
+  revalidatePath(`/sales/${saleId}`);
+  revalidatePath(`/receipts/${saleId}`);
+  return { ok: true as const, folioNumber: data ?? "" };
+}
+
+export async function saveSaleDateAction(saleId: string, rawDate: string) {
+  const user = await actor();
+  if (user.role !== "SUPER_ADMIN") throw new Error("Only a Super Admin can change a transaction date.");
+  const transactionDate = rawDate.trim();
+  const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(transactionDate)
+    ? new Date(`${transactionDate}T00:00:00.000Z`)
+    : null;
+  if (!parsedDate || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== transactionDate) {
+    throw new Error("Choose a valid transaction date.");
+  }
+  const { error } = await supabaseAdmin().rpc("set_sale_transaction_date", {
+    p_sale_id: saleId,
+    p_organization_id: user.organizationId,
+    p_branch_id: user.branchId,
+    p_user_id: user.id,
+    p_transaction_date: transactionDate,
+  });
+  throwDatabaseError(error);
+  revalidatePath("/pos");
+  revalidatePath("/sales");
+  revalidatePath(`/sales/${saleId}`);
+  revalidatePath(`/receipts/${saleId}`);
+  revalidatePath("/reports");
+  revalidatePath("/platform/analytics");
+  return { ok: true as const };
+}
+
+export async function deleteSaleAction(saleId: string) {
+  const user = await actor();
+  if (user.role !== "SUPER_ADMIN") throw new Error("Only a Super Admin can delete transactions.");
+  const { error } = await supabaseAdmin().rpc("delete_sale_transaction", {
+    p_sale_id: saleId,
+    p_organization_id: user.organizationId,
+    p_branch_id: user.branchId,
+    p_user_id: user.id,
+  });
+  throwDatabaseError(error);
+  revalidatePath("/pos");
+  revalidatePath("/sales");
+  revalidatePath(`/sales/${saleId}`);
+  revalidatePath(`/receipts/${saleId}`);
+  return { ok: true as const };
+}
+
 export async function externalVaccineAction(formData: FormData) {
   const user = await actor();
   const patientId = text(formData, "patientId");
@@ -1517,6 +1582,20 @@ export async function saveProductAction(formData: FormData) {
   } catch (error) {
     bubble(error);
     redirectToPos("stock", error instanceof Error ? error.message : "Could not save");
+  }
+}
+
+export async function deleteProductAction(productId: string) {
+  const user = await actor();
+  try {
+    await removeProduct(user, productId);
+    revalidatePath("/pos");
+    revalidatePath("/inventory");
+    revalidatePath("/stock-take");
+    return { ok: true as const };
+  } catch (error) {
+    bubble(error);
+    return { ok: false as const, error: error instanceof Error ? error.message : "Could not delete the product." };
   }
 }
 

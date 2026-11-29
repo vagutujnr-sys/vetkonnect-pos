@@ -89,6 +89,44 @@ export type Database = {
         };
         Returns: Record<string, unknown>;
       };
+      delete_sale_transaction: {
+        Args: {
+          p_sale_id: string;
+          p_organization_id: string;
+          p_branch_id: string;
+          p_user_id: string;
+        };
+        Returns: undefined;
+      };
+      set_sale_folio_number: {
+        Args: {
+          p_sale_id: string;
+          p_organization_id: string;
+          p_branch_id: string;
+          p_user_id: string;
+          p_folio_number: string;
+        };
+        Returns: string | null;
+      };
+      set_sale_transaction_date: {
+        Args: {
+          p_sale_id: string;
+          p_organization_id: string;
+          p_branch_id: string;
+          p_user_id: string;
+          p_transaction_date: string;
+        };
+        Returns: string;
+      };
+      delete_catalog_product: {
+        Args: {
+          p_product_id: string;
+          p_organization_id: string;
+          p_branch_id: string;
+          p_user_id: string;
+        };
+        Returns: undefined;
+      };
     };
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;
