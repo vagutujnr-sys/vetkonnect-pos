@@ -38,7 +38,9 @@ export default async function ReceiptPage({
     client.from("users").select("branch_id").eq("organization_id", session.organizationId).eq("id", session.id).maybeSingle(),
   ]);
   for (const result of [itemsResult, paymentsResult, staffResult, patientResult, currentUserResult]) throwDatabaseError(result.error);
-  const items = fromDatabase<{ id: string; name: string; quantity: number; lineTotal: number }[]>(itemsResult.data ?? []);
+  const items = fromDatabase<{
+    id: string; name: string; printName: string | null; quantity: number; lineTotal: number;
+  }[]>(itemsResult.data ?? []);
   const payments = fromDatabase<{ method: string; received: number | null; changeGiven: number | null; reference: string | null }[]>(paymentsResult.data ?? []);
   const staff = staffResult.data ? fromDatabase<{ name: string }>(staffResult.data) : null;
   const patientRow = patientResult.data ? fromDatabase<{ id: string; name: string; ownerId: string | null }>(patientResult.data) : null;
@@ -51,6 +53,10 @@ export default async function ReceiptPage({
   const symbol = settings?.currencySymbol ?? "$";
   const payment = payments[0];
   const a4 = query.format === "a4";
+  const receiptItems = items.map((item) => ({
+    ...item,
+    name: item.printName?.trim() || item.name,
+  }));
   const receipt = {
     clinicName: settings?.clinicName ?? "VetKonnect POS",
     address: settings?.address ?? "",
@@ -59,7 +65,7 @@ export default async function ReceiptPage({
     issuedAt: formatDateTime(sale.createdAt),
     clientName: owner?.fullName ?? "",
     patientName: patientRow?.name ?? "",
-    items: items.map((item) => ({
+    items: receiptItems.map((item) => ({
       name: item.name,
       quantity: item.quantity,
       total: formatMoney(item.lineTotal, symbol),
@@ -108,7 +114,7 @@ export default async function ReceiptPage({
         <p>{sale.receiptNumber}<br />{formatDateTime(sale.createdAt)}</p>
         {owner || patientRow ? <p>{owner ? <>Client: {owner.fullName}</> : null}{patientRow ? <><br />Patient: {patientRow.name}</> : null}</p> : null}
         <hr />
-        {items.map((item) => (
+        {receiptItems.map((item) => (
           <div className="split" key={item.id}>
             <span>{item.name} × {item.quantity}</span>
             <span>{item.lineTotal === 0 ? "" : formatMoney(item.lineTotal, symbol)}</span>

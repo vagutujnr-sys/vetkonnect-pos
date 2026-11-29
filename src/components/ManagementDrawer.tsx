@@ -39,6 +39,8 @@ type PosItem = {
   itemType: "SERVICE" | "MEDICATION" | "PRODUCT";
   itemId: string;
   name: string;
+  printName?: string | null;
+  searchTags?: string[];
   price: number;
   detail?: string;
   category?: string;
@@ -55,6 +57,9 @@ type PosItem = {
   unit?: string;
   packSize?: string | null;
   prescriptionRequired?: boolean;
+  taxable?: boolean;
+  durationMinutes?: number | null;
+  notes?: string | null;
   stockOnHand?: number;
   batches?: { id: string; batchNumber: string; onHand: number }[];
 };
@@ -489,6 +494,22 @@ export function ManagementDrawer({
                     <button type="button" className={catalogType === "service" ? "active" : ""} onClick={() => { setEditingItem(null); setCatalogType("service"); }}>Service</button>
                   </div>
                   {editingItem ? <p className="management-empty">Editing {editingItem.name}. Update its details and save to stay on the POS.</p> : null}
+                  {canManage && catalogType === "service" && items.some((item) => item.itemType === "SERVICE") ? (
+                    <details className="management-form-disclosure">
+                      <summary>Existing services</summary>
+                      <div className="management-list">
+                        {items.filter((item) => item.itemType === "SERVICE").map((item) => (
+                          <div className="management-row" key={item.key}>
+                            <span><strong>{item.name}</strong><small>{item.category}</small></span>
+                            <span className="management-row-actions">
+                              <b>{formatMoney(item.price)}</b>
+                              <button type="button" className="management-edit-button" onClick={() => setEditingItem(item)}>Edit</button>
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  ) : null}
                   {productDeleteError ? <p className="management-inline-error" role="alert">{productDeleteError}</p> : null}
                   {!canManage ? <p className="management-empty">Only a Super Admin can change stock items.</p> : null}
                   {canManage && catalogType === "medication" ? (
@@ -497,6 +518,10 @@ export function ManagementDrawer({
                       {editingItem?.itemType === "MEDICATION" ? <input type="hidden" name="id" value={editingItem.itemId} /> : null}
                       <input type="hidden" name="active" value="on" />
                       <label className="field"><span>Medicine name</span><input name="name" defaultValue={editingItem?.itemType === "MEDICATION" ? editingItem.name : ""} required /></label>
+                      <label className="field"><span>Print-friendly name (optional)</span><input name="printName" defaultValue={editingItem?.itemType === "MEDICATION" ? editingItem.printName ?? "" : ""} maxLength={120} /></label>
+                      <small className="management-field-note">Shown on receipts; prescriptions continue to show the actual medicine name.</small>
+                      <label className="field"><span>Search tags</span><input name="searchTags" defaultValue={editingItem?.itemType === "MEDICATION" ? editingItem.searchTags?.join(", ") ?? "" : ""} maxLength={1000} placeholder="vaccine, dipping, treatment" /></label>
+                      <small className="management-field-note">Comma-separated search terms used to find this medicine in the POS.</small>
                       <div className="grid-2">
                         <label className="field"><span>Category</span><select name="category" defaultValue={editingItem?.itemType === "MEDICATION" ? editingItem.category : categories[0]?.value ?? ""} required disabled={!categories.length}>
                           <option value="" disabled>{categories.length ? "Select category" : "Add a category first"}</option>
@@ -534,6 +559,10 @@ export function ManagementDrawer({
                       <input type="hidden" name="brand" value={editingItem?.itemType === "PRODUCT" ? editingItem.brand ?? "" : ""} />
                       <input type="hidden" name="active" value="on" />
                       <label className="field"><span>Product name</span><input name="name" defaultValue={editingItem?.itemType === "PRODUCT" ? editingItem.name : ""} required /></label>
+                      <label className="field"><span>Print-friendly name (optional)</span><input name="printName" defaultValue={editingItem?.itemType === "PRODUCT" ? editingItem.printName ?? "" : ""} maxLength={120} /></label>
+                      <small className="management-field-note">Shown on receipts; the item name remains unchanged for staff.</small>
+                      <label className="field"><span>Search tags</span><input name="searchTags" defaultValue={editingItem?.itemType === "PRODUCT" ? editingItem.searchTags?.join(", ") ?? "" : ""} maxLength={1000} placeholder="vaccine, dipping, treatment" /></label>
+                      <small className="management-field-note">Comma-separated search terms used to find this item in the POS.</small>
                       <div className="grid-2">
                         <label className="field"><span>Category</span><select name="category" defaultValue={editingItem?.itemType === "PRODUCT" ? editingItem.category : categories[0]?.value ?? ""} required disabled={!categories.length}>
                           <option value="" disabled>{categories.length ? "Select category" : "Add a category first"}</option>
@@ -568,14 +597,23 @@ export function ManagementDrawer({
                   {canManage && catalogType === "service" ? (
                     <form action={saveServiceAction} className="management-form">
                       <input type="hidden" name="returnTo" value="pos" />
-                      <label className="field"><span>Service name</span><input name="name" required /></label>
+                      {editingItem?.itemType === "SERVICE" ? <input type="hidden" name="id" value={editingItem.itemId} /> : null}
+                      <label className="field"><span>Service name</span><input name="name" defaultValue={editingItem?.itemType === "SERVICE" ? editingItem.name : ""} required /></label>
+                      <label className="field"><span>Print-friendly name (optional)</span><input name="printName" defaultValue={editingItem?.itemType === "SERVICE" ? editingItem.printName ?? "" : ""} maxLength={120} /></label>
+                      <small className="management-field-note">Shown on receipts; the service name remains unchanged for staff.</small>
+                      <label className="field"><span>Search tags</span><input name="searchTags" defaultValue={editingItem?.itemType === "SERVICE" ? editingItem.searchTags?.join(", ") ?? "" : ""} maxLength={1000} placeholder="vaccine, dipping, treatment" /></label>
+                      <small className="management-field-note">Comma-separated search terms used to find this service in the POS.</small>
                       <div className="grid-2">
-                        <label className="field"><span>Category</span><input name="category" defaultValue="General" /></label>
-                        <label className="field"><span>Price</span><input name="price" type="number" min="0" step="0.01" required /></label>
+                        <label className="field"><span>Category</span><input name="category" defaultValue={editingItem?.itemType === "SERVICE" ? editingItem.category ?? "General" : "General"} /></label>
+                        <label className="field"><span>Price</span><input name="price" type="number" min="0" step="0.01" defaultValue={editingItem?.itemType === "SERVICE" ? editingItem.price : ""} required /></label>
                       </div>
-                      <label className="field"><span>Duration in minutes</span><input name="durationMinutes" type="number" min="0" step="1" /></label>
+                      <div className="grid-2">
+                        <label className="field"><span>Duration in minutes</span><input name="durationMinutes" type="number" min="0" step="1" defaultValue={editingItem?.itemType === "SERVICE" ? editingItem.durationMinutes ?? "" : ""} /></label>
+                        <label className="management-checkbox"><input type="checkbox" name="taxable" defaultChecked={editingItem?.itemType === "SERVICE" ? editingItem.taxable : false} />Taxable</label>
+                      </div>
+                      <label className="field"><span>Notes</span><textarea name="notes" defaultValue={editingItem?.itemType === "SERVICE" ? editingItem.notes ?? "" : ""} rows={2} /></label>
                       <input type="hidden" name="active" value="on" />
-                      <button className="btn btn-primary" type="submit">Add service</button>
+                      <button className="btn btn-primary" type="submit">{editingItem?.itemType === "SERVICE" ? "Save service" : "Add service"}</button>
                     </form>
                   ) : null}
                 </>

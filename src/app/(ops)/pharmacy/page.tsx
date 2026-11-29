@@ -5,12 +5,17 @@ export default async function PharmacyPage({ searchParams }: { searchParams: Pro
   const { q = "" } = await searchParams;
   const meds = await medicationCatalog();
   const query = q.trim().toLowerCase();
-  const rows = meds.filter((med) => !query || med.name.toLowerCase().includes(query) || (med.genericName ?? "").toLowerCase().includes(query));
+  const rows = meds.filter((med) => !query || [
+    med.name,
+    med.printName ?? "",
+    med.genericName ?? "",
+    ...med.searchTags,
+  ].some((value) => value.toLowerCase().includes(query)));
   return (
     <div>
       <h1>Pharmacy</h1>
       <form>
-        <label className="field"><span>Search medicine</span><input name="q" defaultValue={q} /></label>
+        <label className="field"><span>Search medicine or tag</span><input name="q" defaultValue={q} /></label>
       </form>
       <div className="list">
         {rows.map((med) => {

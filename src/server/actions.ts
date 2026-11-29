@@ -1524,6 +1524,8 @@ export async function saveServiceAction(formData: FormData) {
     await saveService(user, {
       id: text(formData, "id") || undefined,
       name: text(formData, "name"),
+      printName: text(formData, "printName"),
+      searchTags: text(formData, "searchTags").split(","),
       category: text(formData, "category"),
       price: num(formData, "price") ?? 0,
       taxable: formData.get("taxable") === "on",
@@ -1556,6 +1558,8 @@ export async function saveProductAction(formData: FormData) {
       sku: text(formData, "sku"),
       barcode: text(formData, "barcode"),
       name: text(formData, "name"),
+      printName: text(formData, "printName"),
+      searchTags: text(formData, "searchTags").split(","),
       brand: text(formData, "brand"),
       category: text(formData, "category"),
       costPrice: num(formData, "costPrice") ?? 0,
@@ -1605,6 +1609,8 @@ export async function saveMedicationAction(formData: FormData) {
     await saveMedication(user, {
       id: text(formData, "id") || undefined,
       name: text(formData, "name"),
+      printName: text(formData, "printName"),
+      searchTags: text(formData, "searchTags").split(","),
       genericName: text(formData, "genericName"),
       category: text(formData, "category"),
       manufacturer: text(formData, "manufacturer"),

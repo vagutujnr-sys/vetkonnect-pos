@@ -158,6 +158,8 @@ export async function medicationCatalog() {
   const medications = fromDatabase<{
     id: string;
     name: string;
+    printName: string | null;
+    searchTags: string[];
     genericName: string | null;
     category: string;
     unit: string;

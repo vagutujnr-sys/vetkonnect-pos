@@ -8,6 +8,25 @@ function org(actor: Actor) {
   return { organizationId: actor.organizationId, branchId: actor.branchId };
 }
 
+function catalogPrintFields(printName?: string, searchTags?: string[]) {
+  const cleanedPrintName = printName?.trim() ?? "";
+  if (cleanedPrintName.length > 120) throw new Error("Print-friendly names must be 120 characters or fewer.");
+  const normalizedTags: string[] = [];
+  const seenTags = new Set<string>();
+  for (const rawTag of searchTags ?? []) {
+    const tag = rawTag.trim();
+    if (!tag) continue;
+    if (tag.length > 60) throw new Error("Search tags must be 60 characters or fewer.");
+    const key = tag.toLowerCase();
+    if (!seenTags.has(key)) {
+      seenTags.add(key);
+      normalizedTags.push(tag);
+    }
+  }
+  if (normalizedTags.length > 30) throw new Error("Add no more than 30 search tags per item.");
+  return { printName: cleanedPrintName || null, searchTags: normalizedTags };
+}
+
 async function ensureInventoryCategory(actor: Actor, rawName: string) {
   const name = rawName.trim();
   if (!name) throw new Error("Choose a stock category.");
@@ -160,13 +179,14 @@ export async function saveService(
     durationMinutes?: number | null;
     notes?: string;
     medicationId?: string;
+    printName?: string;
+    searchTags?: string[];
   },
 ) {
   if (actor.role !== "SUPER_ADMIN") throw new Error("Only Super Admin can edit services.");
   const name = input.name.trim();
   if (!name) throw new Error("Enter a service name.");
   const values = {
-    ...(input.id ? {} : { id: id(), ...org(actor) }),
     name,
     category: input.category.trim() || "General",
     price: input.price,
@@ -174,9 +194,23 @@ export async function saveService(
     active: input.active,
     durationMinutes: input.durationMinutes ?? null,
     notes: input.notes?.trim() || null,
+    ...catalogPrintFields(input.printName, input.searchTags),
   };
-  const { data, error } = await supabaseAdmin().from("services").upsert(toDatabase(values) as never).select("*").single();
-  throwDatabaseError(error);
+  const client = supabaseAdmin();
+  let data: unknown;
+  if (input.id) {
+    const result = await client.from("services").update(toDatabase(values) as never)
+      .eq("organization_id", actor.organizationId).eq("id", input.id).select("*").maybeSingle();
+    throwDatabaseError(result.error);
+    if (!result.data) throw new Error("Service not found.");
+    data = result.data;
+  } else {
+    const result = await client.from("services").insert(toDatabase({
+      id: id(), ...org(actor), ...values,
+    }) as never).select("*").single();
+    throwDatabaseError(result.error);
+    data = result.data;
+  }
   const service = fromDatabase<{ id: string }>(data);
   if (input.medicationId) {
     const { error: suggestionError } = await supabaseAdmin().from("service_suggestions").upsert(toDatabase({
@@ -193,6 +227,7 @@ export async function saveProduct(
   input: {
     id?: string; sku: string; barcode?: string; name: string; brand?: string; category: string;
     costPrice: number; sellingPrice: number; reorderLevel: number; supplierId?: string; active: boolean;
+    printName?: string; searchTags?: string[];
   },
 ) {
   if (actor.role !== "SUPER_ADMIN" && actor.role !== "ADMIN") throw new Error("You cannot edit products.");
@@ -206,6 +241,7 @@ export async function saveProduct(
     brand: input.brand?.trim() || null, category: input.category, costPrice: input.costPrice,
     sellingPrice: input.sellingPrice, reorderLevel: input.reorderLevel, supplierId: input.supplierId || null,
     active: input.active,
+    ...catalogPrintFields(input.printName, input.searchTags),
   };
   const client = supabaseAdmin();
   let data: unknown;
@@ -276,22 +312,35 @@ export async function saveMedication(
   input: {
     id?: string; name: string; genericName?: string; category: string; manufacturer?: string; formulation?: string;
     strength?: string; unit: string; packSize?: string; costPrice: number; sellingPrice: number; reorderLevel: number;
-    supplierId?: string; prescriptionRequired: boolean; active: boolean;
+    supplierId?: string; prescriptionRequired: boolean; active: boolean; printName?: string; searchTags?: string[];
   },
 ) {
   if (actor.role !== "SUPER_ADMIN" && actor.role !== "VET") throw new Error("You cannot edit medicines.");
   await ensureInventoryCategory(actor, input.category);
   const values = {
-    ...(input.id ? {} : { id: id(), ...org(actor) }),
     name: input.name.trim(), genericName: input.genericName?.trim() || null,
     category: input.category.trim() || "Medicine", manufacturer: input.manufacturer?.trim() || null,
     formulation: input.formulation?.trim() || null, strength: input.strength?.trim() || null,
     unit: input.unit.trim() || "dose", packSize: input.packSize?.trim() || null, costPrice: input.costPrice,
     sellingPrice: input.sellingPrice, reorderLevel: input.reorderLevel, supplierId: input.supplierId || null,
     prescriptionRequired: input.prescriptionRequired, active: input.active,
+    ...catalogPrintFields(input.printName, input.searchTags),
   };
-  const { data, error } = await supabaseAdmin().from("medications").upsert(toDatabase(values) as never).select("*").single();
-  throwDatabaseError(error);
+  const client = supabaseAdmin();
+  let data: unknown;
+  if (input.id) {
+    const result = await client.from("medications").update(toDatabase(values) as never)
+      .eq("organization_id", actor.organizationId).eq("id", input.id).select("*").maybeSingle();
+    throwDatabaseError(result.error);
+    if (!result.data) throw new Error("Medicine not found.");
+    data = result.data;
+  } else {
+    const result = await client.from("medications").insert(toDatabase({
+      id: id(), ...org(actor), ...values,
+    }) as never).select("*").single();
+    throwDatabaseError(result.error);
+    data = result.data;
+  }
   const medication = fromDatabase<{ id: string }>(data);
   return medication;
 }

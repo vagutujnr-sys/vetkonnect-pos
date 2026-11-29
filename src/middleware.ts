@@ -26,6 +26,21 @@ export function middleware(request: NextRequest) {
     ? host.slice(0, -(appDomain.length + 1))
     : null;
 
+  if (session?.role === "PLATFORM_ADMIN") {
+    if (pathname.startsWith("/practice/")) {
+      const practicePath = pathname.split("/").slice(3).filter(Boolean);
+      const url = request.nextUrl.clone();
+      url.pathname = practicePath.length ? `/${practicePath.join("/")}` : "/platform";
+      return NextResponse.redirect(url);
+    }
+    if (["/", "/sign-in", "/home", "/tenant-login"].includes(pathname)) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/platform";
+      return NextResponse.redirect(url);
+    }
+    return NextResponse.next();
+  }
+
   if (tenantSlug && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tenantSlug)) {
     if (session && session.role !== "PLATFORM_ADMIN" && session.slug !== tenantSlug) {
       const url = request.nextUrl.clone();

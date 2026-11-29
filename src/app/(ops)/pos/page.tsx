@@ -78,9 +78,9 @@ export default async function PosPage({
   const salesFrom = startOfDay(dateFromQuery(query.from));
   const salesTo = endOfDay(dateFromQuery(query.to));
   const [servicesResult, medicinesResult, productsResult, patientsResult, allPatientsResult, methodsResult, settings, movementsResult, ownersResult, clientDetailsResult, staffResult, suppliersResult, categoriesResult, subscriptionResult, salesResult] = await Promise.all([
-    supabaseAdmin().from("services").select("id,name,price,category").eq("organization_id", organizationId).eq("active", true).order("name"),
-    supabaseAdmin().from("medications").select("id,name,category,generic_name,manufacturer,formulation,strength,unit,pack_size,cost_price,selling_price,reorder_level,supplier_id,prescription_required,medication_batches(*)").eq("organization_id", organizationId).eq("active", true).order("name"),
-    supabaseAdmin().from("products").select("id,sku,barcode,brand,name,category,cost_price,selling_price,reorder_level,supplier_id").eq("organization_id", organizationId).eq("active", true).order("name"),
+    supabaseAdmin().from("services").select("id,name,print_name,search_tags,price,category,taxable,duration_minutes,notes").eq("organization_id", organizationId).eq("active", true).order("name"),
+    supabaseAdmin().from("medications").select("id,name,print_name,search_tags,category,generic_name,manufacturer,formulation,strength,unit,pack_size,cost_price,selling_price,reorder_level,supplier_id,prescription_required,medication_batches(*)").eq("organization_id", organizationId).eq("active", true).order("name"),
+    supabaseAdmin().from("products").select("id,sku,barcode,brand,name,print_name,search_tags,category,cost_price,selling_price,reorder_level,supplier_id").eq("organization_id", organizationId).eq("active", true).order("name"),
     supabaseAdmin().from("patients").select("id,name,dob,estimated_age,owner_id,owner:owners(id,full_name)").eq("organization_id", organizationId).eq("status", "ACTIVE").order("name").limit(500),
     supabaseAdmin().from("patients").select("id,name,patient_number,species,breed,owner_id,owner:owners(id,full_name)").eq("organization_id", organizationId).eq("status", "ACTIVE").order("name").limit(500),
     supabaseAdmin().from("payment_methods").select("name,sort_order").eq("organization_id", organizationId).or("active.eq.true,name.eq.VKWallet").order("sort_order"),
@@ -116,10 +116,15 @@ export default async function PosPage({
   const linkedPractices = initialPanel === "practices" && session.role === "SUPER_ADMIN"
     ? await loadLinkedPractices(session)
     : null;
-  const services = fromDatabase<{ id: string; name: string; price: number; category: string }[]>(servicesResult.data ?? []);
+  const services = fromDatabase<{
+    id: string; name: string; printName: string | null; searchTags: string[]; price: number; category: string;
+    taxable: boolean; durationMinutes: number | null; notes: string | null;
+  }[]>(servicesResult.data ?? []);
   const medicines = fromDatabase<{
     id: string;
     name: string;
+    printName: string | null;
+    searchTags: string[];
     category: string;
     genericName: string | null;
     manufacturer: string | null;
@@ -134,7 +139,10 @@ export default async function PosPage({
     unit: string;
     medicationBatches: { id: string; batchNumber: string; expiryDate: Date }[];
   }[]>(medicinesResult.data ?? []);
-  const products = fromDatabase<{ id: string; sku: string; barcode: string | null; brand: string | null; name: string; category: string; costPrice: number; sellingPrice: number; reorderLevel: number; supplierId: string | null }[]>(productsResult.data ?? []);
+  const products = fromDatabase<{
+    id: string; sku: string; barcode: string | null; brand: string | null; name: string; printName: string | null;
+    searchTags: string[]; category: string; costPrice: number; sellingPrice: number; reorderLevel: number; supplierId: string | null;
+  }[]>(productsResult.data ?? []);
   const patients = fromDatabase<{
     id: string;
     name: string;
@@ -222,15 +230,23 @@ export default async function PosPage({
       itemType: "SERVICE" as const,
       itemId: service.id,
       name: service.name,
+      printName: service.printName,
+      searchTags: service.searchTags,
       price: service.price,
       detail: service.category,
       category: service.category,
+      taxable: service.taxable,
+      durationMinutes: service.durationMinutes,
+      notes: service.notes,
+      searchText: [service.printName, service.category, ...service.searchTags].filter(Boolean).join(" "),
     })),
     ...medicines.map((medicine) => ({
       key: `m-${medicine.id}`,
       itemType: "MEDICATION" as const,
       itemId: medicine.id,
       name: medicine.name,
+      printName: medicine.printName,
+      searchTags: medicine.searchTags,
       price: medicine.sellingPrice,
       costPrice: medicine.costPrice,
       reorderLevel: medicine.reorderLevel,
@@ -242,6 +258,9 @@ export default async function PosPage({
       unit: medicine.unit,
       packSize: medicine.packSize,
       prescriptionRequired: medicine.prescriptionRequired,
+      searchText: [
+        medicine.printName, medicine.genericName, medicine.manufacturer, medicine.formulation, medicine.strength, ...medicine.searchTags,
+      ].filter(Boolean).join(" "),
       stockOnHand: stockFor("MEDICATION", medicine.id),
       detail: `${categoryLabel(medicine.category)} · ${stockFor("MEDICATION", medicine.id)} ${medicine.unit}`,
       category: medicine.category,
@@ -258,6 +277,8 @@ export default async function PosPage({
       itemType: "PRODUCT" as const,
       itemId: product.id,
       name: product.name,
+      printName: product.printName,
+      searchTags: product.searchTags,
       price: product.sellingPrice,
       sku: product.sku,
       barcode: product.barcode,
@@ -268,7 +289,7 @@ export default async function PosPage({
       stockOnHand: stockFor("PRODUCT", product.id, null),
       detail: `${categoryLabel(product.category)} · ${stockFor("PRODUCT", product.id, null)} in stock`,
       category: product.category,
-      searchText: product.sku,
+      searchText: [product.printName, product.sku, product.barcode, product.brand, ...product.searchTags].filter(Boolean).join(" "),
     })),
   ];
   return (

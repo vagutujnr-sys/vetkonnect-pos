@@ -18,6 +18,8 @@ type Item = {
   itemType: "SERVICE" | "MEDICATION" | "PRODUCT";
   itemId: string;
   name: string;
+  printName?: string | null;
+  searchTags?: string[];
   price: number;
   detail?: string;
   category?: string;
@@ -34,6 +36,9 @@ type Item = {
   unit?: string;
   packSize?: string | null;
   prescriptionRequired?: boolean;
+  taxable?: boolean;
+  durationMinutes?: number | null;
+  notes?: string | null;
   stockOnHand?: number;
   searchText?: string;
   batches?: { id: string; batchNumber: string; onHand: number; expired: boolean; expiry: string }[];
