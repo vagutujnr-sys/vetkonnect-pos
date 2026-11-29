@@ -488,7 +488,7 @@ export async function addLinkedPracticeAction(formData: FormData) {
   const address = text(formData, "address");
   const paymentMethod = text(formData, "paymentMethod");
   const voucherCode = normalizeVoucherCode(text(formData, "voucherCode"));
-  const fail = (message: string): never => redirect(`/admin/practices?error=${encodeURIComponent(message)}`);
+  const fail = (message: string): never => redirect(`/pos?panel=practices&error=${encodeURIComponent(message)}`);
   if (name.length < 2 || phone.length < 5 || address.length < 5) {
     fail("Enter a practice name, phone number, and address.");
   }
@@ -547,7 +547,7 @@ export async function addLinkedPracticeAction(formData: FormData) {
         await deleteRegistrationIntent(intentId);
         fail("That voucher is invalid, revoked, or already used.");
       }
-      redirect(`/register/success?reference=${encodeURIComponent(intentId)}`);
+      redirect("/pos?panel=practices&saved=1");
     }
 
     const paynow = getPaynow(`${appUrl()}/register/success?reference=${encodeURIComponent(intentId)}`);
@@ -562,7 +562,7 @@ export async function addLinkedPracticeAction(formData: FormData) {
   } catch (error) {
     bubble(error);
     await deleteRegistrationIntent(intentId);
-    redirect("/admin/practices?error=Could%20not%20start%20secure%20checkout.%20Please%20try%20again.");
+    redirect("/pos?panel=practices&error=Could%20not%20start%20secure%20checkout.%20Please%20try%20again.");
   }
 }
 
@@ -635,7 +635,7 @@ export async function switchLinkedPracticeAction(formData: FormData) {
     entity: "Organization",
     entityId: targetOrganization.id,
   });
-  redirect(tenantUrl(targetOrganization.slug, "/admin"));
+  redirect(tenantUrl(targetOrganization.slug, "/pos?panel=practices"));
 }
 
 export async function setOrganizationStatusAction(formData: FormData) {
@@ -731,10 +731,10 @@ export async function createOwnerAction(formData: FormData) {
       address: text(formData, "address"),
       notes: text(formData, "notes"),
     });
-    redirect(`/owners/${owner.id}`);
+    redirect(`/pos?panel=clients&clientId=${owner.id}`);
   } catch (error) {
     bubble(error);
-    redirect(`/owners/new?error=${encodeURIComponent(error instanceof Error ? error.message : "Could not save")}`);
+    redirect(`/pos?panel=clients&error=${encodeURIComponent(error instanceof Error ? error.message : "Could not save")}`);
   }
 }
 

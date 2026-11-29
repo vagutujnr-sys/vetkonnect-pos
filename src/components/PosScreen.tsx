@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Bell, Boxes, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Grid2X2, Package, PawPrint, Pill, Search, ShoppingCart, Stethoscope, UserRound, X } from "lucide-react";
 import { formatMoney } from "@/lib/money";
+import { toDateInput } from "@/lib/dates";
 import { checkoutAction, savePatientPosNoteAction } from "@/server/actions";
 import { PrinterService } from "@/lib/print/printer-service";
 import { getConnectedPrinterTransport } from "@/lib/print/printer-session";
@@ -78,10 +79,42 @@ export function PosScreen({
   categories: PosCategory[];
   subscription: Subscription;
   management: {
-    initialPanel?: "stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales";
+    initialPanel?: "stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales" | "practices" | "clients";
+    selectedSaleId?: string;
+    selectedClientId?: string;
     error?: string;
     saved?: boolean;
-    dailySales: { id: string; receiptNumber: string; total: number; createdAt: Date; status: string }[];
+    dailySales: {
+      id: string;
+      receiptNumber: string;
+      total: number;
+      createdAt: Date;
+      status: string;
+      items: { id: string; name: string; quantity: number; lineTotal: number }[];
+      payments: { method: string; received: number | null; changeGiven: number | null }[];
+    }[];
+    linkedPractices: {
+      currentPractice: { name: string; slug: string };
+      practices: {
+        id: string;
+        name: string;
+        slug: string;
+        status: string;
+        direction: "linked" | "owner";
+        subscriptionStatus: string;
+        currentPeriodEnd: string | null;
+      }[];
+    } | null;
+    clients: {
+      id: string;
+      fullName: string;
+      mobile: string | null;
+      altMobile: string | null;
+      email: string | null;
+      address: string | null;
+      notes: string | null;
+      patients: { id: string; name: string; patientNumber: string; species: string; breed: string | null }[];
+    }[];
     salesFrom: string;
     salesTo: string;
     owners: { id: string; fullName: string; mobile: string | null }[];
@@ -137,7 +170,7 @@ export function PosScreen({
   const [error, setError] = useState("");
   const [customName, setCustomName] = useState("Consultation");
   const [customFee, setCustomFee] = useState("");
-  const [drawerSection, setDrawerSection] = useState<"stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales">(management.initialPanel ?? "stock");
+  const [drawerSection, setDrawerSection] = useState<"stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales" | "practices" | "clients">(management.initialPanel ?? "stock");
   const [drawerOpen, setDrawerOpen] = useState(Boolean(management.initialPanel));
   const [online, setOnline] = useState(true);
   const [saleError, setSaleError] = useState("");
@@ -324,7 +357,8 @@ export function PosScreen({
     if (canManage) {
       setSaleToast({ receiptNumber: result.receiptNumber, total, method });
     }
-    setSaleRecordLink(`/sales/${result.saleId}`);
+    const saleDate = toDateInput(new Date());
+    setSaleRecordLink(`/pos?panel=sales&saleId=${encodeURIComponent(result.saleId)}&from=${saleDate}&to=${saleDate}`);
     setCart([]);
     setReceived("");
     setReference("");
@@ -555,6 +589,10 @@ export function PosScreen({
         section={drawerSection}
         printerStorageKey={printerStorageKey}
         dailySales={management.dailySales}
+        selectedSaleId={management.selectedSaleId}
+        selectedClientId={management.selectedClientId}
+        linkedPractices={management.linkedPractices}
+        clients={management.clients}
         salesFrom={management.salesFrom}
         salesTo={management.salesTo}
         onClose={() => setDrawerOpen(false)}
@@ -724,7 +762,7 @@ export function PosScreen({
             {saleMessage ? (
               <p className="pos-cart-success" role="status">
                 {saleMessage}{" "}
-                {saleRecordLink ? <Link href={saleRecordLink}>View transaction / reprint receipt</Link> : null}
+                {saleRecordLink ? <Link href={saleRecordLink}>View transaction</Link> : null}
               </p>
             ) : null}
             <div className="pos-checkout-actions">

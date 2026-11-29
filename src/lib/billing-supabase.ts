@@ -76,6 +76,11 @@ type BillingDatabase = {
         created_by_user_id: string;
         created_at: string;
       }>;
+      subscription_voucher_redemptions: BillingTable<{
+        voucher_id: string;
+        organization_id: string;
+        redeemed_at: string;
+      }>;
       linked_practices: BillingTable<{
         owner_user_id: string;
         owner_organization_id: string;

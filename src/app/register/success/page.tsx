@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { billingSupabaseAdmin } from "@/lib/billing-supabase";
 import { tenantUrl } from "@/lib/tenant-url";
 import { getSession } from "@/lib/session";
@@ -25,6 +25,14 @@ export default async function RegistrationSuccessPage({ searchParams }: { search
     : { data: null, error: null };
   if (organizationError) throw new Error(organizationError.message);
   const organization = organizationData;
+  if (
+    organization?.status === "ACTIVE" &&
+    intent.parentUserId &&
+    session?.id === intent.parentUserId &&
+    session.role === "SUPER_ADMIN"
+  ) {
+    redirect("/pos?panel=practices&saved=1");
+  }
   return (
     <main className="login">
       <section className="login-card register-card">

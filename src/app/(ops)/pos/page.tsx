@@ -13,43 +13,108 @@ function dateFromQuery(value?: string) {
   return Number.isNaN(date.getTime()) ? new Date() : date;
 }
 
+async function loadLinkedPractices(session: NonNullable<Awaited<ReturnType<typeof getSession>>>) {
+  const [{ data: ownerData, error: ownerError }, { data: linkedData, error: linkedError }] = await Promise.all([
+    billingSupabaseAdmin().from("linked_practices").select("*").eq("owner_user_id", session.id),
+    billingSupabaseAdmin().from("linked_practices").select("*").eq("practice_user_id", session.id),
+  ]);
+  throwDatabaseError(ownerError);
+  throwDatabaseError(linkedError);
+  const owned = fromDatabase<{
+    ownerOrganizationId: string;
+    practiceOrganizationId: string;
+  }[]>(ownerData ?? []);
+  const linked = fromDatabase<{
+    ownerOrganizationId: string;
+    practiceOrganizationId: string;
+  }[]>(linkedData ?? []);
+  const practiceIds = [...new Set([
+    session.organizationId,
+    ...owned.map((item) => item.practiceOrganizationId),
+    ...linked.map((item) => item.ownerOrganizationId),
+  ])];
+  const [{ data: organizationData, error: organizationError }, { data: subscriptionData, error: subscriptionError }] = await Promise.all([
+    billingSupabaseAdmin().from("organizations").select("id,name,slug,status").in("id", practiceIds),
+    billingSupabaseAdmin().from("subscriptions").select("organization_id,status,current_period_end").in("organization_id", practiceIds),
+  ]);
+  throwDatabaseError(organizationError);
+  throwDatabaseError(subscriptionError);
+  const organizations = fromDatabase<{ id: string; name: string; slug: string; status: string }[]>(organizationData ?? []);
+  const subscriptions = fromDatabase<{ organizationId: string; status: string; currentPeriodEnd: string | null }[]>(subscriptionData ?? []);
+  const practices = [
+    ...owned.map((item) => ({ organizationId: item.practiceOrganizationId, direction: "linked" as const })),
+    ...linked.map((item) => ({ organizationId: item.ownerOrganizationId, direction: "owner" as const })),
+  ].flatMap(({ organizationId, direction }) => {
+    const practice = organizations.find((item) => item.id === organizationId);
+    if (!practice) return [];
+    const subscription = subscriptions.find((item) => item.organizationId === organizationId);
+    return [{
+      ...practice,
+      direction,
+      subscriptionStatus: subscription?.status ?? "Unavailable",
+      currentPeriodEnd: subscription?.currentPeriodEnd ?? null,
+    }];
+  });
+  const currentOrganization = organizations.find((item) => item.id === session.organizationId);
+  return {
+    currentPractice: currentOrganization
+      ? { name: currentOrganization.name, slug: currentOrganization.slug }
+      : { name: "Current practice", slug: session.organizationSlug },
+    practices,
+  };
+}
+
 export default async function PosPage({
   searchParams,
 }: {
-  searchParams: Promise<{ panel?: string; error?: string; saved?: string; from?: string; to?: string }>;
+  searchParams: Promise<{ panel?: string; saleId?: string; clientId?: string; error?: string; saved?: string; from?: string; to?: string }>;
 }) {
   const session = await getSession();
   if (!session) return null;
   const organizationId = session.organizationId;
   const query = await searchParams;
-  const panels = ["stock", "patients", "users", "settings", "categories", "printers", "sales"] as const;
+  const panels = ["stock", "patients", "users", "settings", "categories", "printers", "sales", "practices", "clients"] as const;
   const initialPanel = panels.find((panel) => panel === query.panel);
   const salesFrom = startOfDay(dateFromQuery(query.from));
   const salesTo = endOfDay(dateFromQuery(query.to));
-  const [servicesResult, medicinesResult, productsResult, patientsResult, allPatientsResult, methodsResult, settings, movementsResult, ownersResult, staffResult, suppliersResult, categoriesResult, subscriptionResult, salesResult] = await Promise.all([
+  const [servicesResult, medicinesResult, productsResult, patientsResult, allPatientsResult, methodsResult, settings, movementsResult, ownersResult, clientDetailsResult, staffResult, suppliersResult, categoriesResult, subscriptionResult, salesResult] = await Promise.all([
     supabaseAdmin().from("services").select("id,name,price,category").eq("organization_id", organizationId).eq("active", true).order("name"),
     supabaseAdmin().from("medications").select("id,name,category,generic_name,manufacturer,formulation,strength,unit,pack_size,cost_price,selling_price,reorder_level,supplier_id,prescription_required,medication_batches(*)").eq("organization_id", organizationId).eq("active", true).order("name"),
     supabaseAdmin().from("products").select("id,sku,barcode,brand,name,category,cost_price,selling_price,reorder_level,supplier_id").eq("organization_id", organizationId).eq("active", true).order("name"),
     supabaseAdmin().from("patients").select("id,name,dob,estimated_age,owner_id,owner:owners(id,full_name)").eq("organization_id", organizationId).eq("status", "ACTIVE").order("name").limit(500),
-    supabaseAdmin().from("patients").select("id,name,patient_number,owner_id,owner:owners(id,full_name)").eq("organization_id", organizationId).eq("status", "ACTIVE").order("name").limit(500),
+    supabaseAdmin().from("patients").select("id,name,patient_number,species,breed,owner_id,owner:owners(id,full_name)").eq("organization_id", organizationId).eq("status", "ACTIVE").order("name").limit(500),
     supabaseAdmin().from("payment_methods").select("name,sort_order").eq("organization_id", organizationId).or("active.eq.true,name.eq.VKWallet").order("sort_order"),
     getClinicSettings(organizationId),
     supabaseAdmin().from("stock_movements").select("item_type,item_id,batch_id,quantity").eq("organization_id", organizationId),
     supabaseAdmin().from("owners").select("id,full_name,mobile").eq("organization_id", organizationId).order("full_name").limit(500),
+    initialPanel === "clients"
+      ? supabaseAdmin().from("owners").select("id,alt_mobile,email,address,notes").eq("organization_id", organizationId).limit(500)
+      : Promise.resolve({ data: null, error: null }),
     supabaseAdmin().from("users").select("id,name,role,active,branch_id").eq("organization_id", organizationId).order("name"),
     supabaseAdmin().from("suppliers").select("id,name").eq("organization_id", organizationId).order("name"),
     supabaseAdmin().from("inventory_categories").select("id,name").eq("organization_id", organizationId).order("name"),
     billingSupabaseAdmin().from("subscriptions").select("status,current_period_end").eq("organization_id", organizationId).maybeSingle(),
     initialPanel === "sales"
-      ? supabaseAdmin().from("sales").select("id,receipt_number,total,created_at,status")
+      ? supabaseAdmin().from("sales").select("id,receipt_number,total,created_at,status,items:sale_items(id,name,quantity,line_total),payments(method,received,change_given)")
         .eq("organization_id", organizationId).gte("created_at", salesFrom.toISOString()).lte("created_at", salesTo.toISOString())
         .order("created_at", { ascending: false })
       : Promise.resolve({ data: null, error: null }),
   ]);
-  for (const result of [servicesResult, medicinesResult, productsResult, patientsResult, allPatientsResult, methodsResult, movementsResult, ownersResult, staffResult, suppliersResult, categoriesResult, subscriptionResult, salesResult]) {
+  for (const result of [servicesResult, medicinesResult, productsResult, patientsResult, allPatientsResult, methodsResult, movementsResult, ownersResult, clientDetailsResult, staffResult, suppliersResult, categoriesResult, subscriptionResult, salesResult]) {
     throwDatabaseError(result.error);
   }
-  const dailySales = fromDatabase<{ id: string; receiptNumber: string; total: number; createdAt: Date; status: string }[]>(salesResult.data ?? []);
+  const dailySales = fromDatabase<{
+    id: string;
+    receiptNumber: string;
+    total: number;
+    createdAt: Date;
+    status: string;
+    items: { id: string; name: string; quantity: number; lineTotal: number }[];
+    payments: { method: string; received: number | null; changeGiven: number | null }[];
+  }[]>(salesResult.data ?? []);
+  const linkedPractices = initialPanel === "practices" && session.role === "SUPER_ADMIN"
+    ? await loadLinkedPractices(session)
+    : null;
   const services = fromDatabase<{ id: string; name: string; price: number; category: string }[]>(servicesResult.data ?? []);
   const medicines = fromDatabase<{
     id: string;
@@ -81,6 +146,8 @@ export default async function PosPage({
     id: string;
     name: string;
     patientNumber: string;
+    species: string;
+    breed: string | null;
     ownerId: string | null;
     owner: { id: string; fullName: string } | null;
   }[]>(allPatientsResult.data ?? []);
@@ -116,7 +183,26 @@ export default async function PosPage({
   }[]>(kennelStayRows);
   const methods = fromDatabase<{ name: string }[]>(methodsResult.data ?? []);
   const movements = fromDatabase<{ itemType: string; itemId: string; batchId: string | null; quantity: number }[]>(movementsResult.data ?? []);
-  const owners = fromDatabase<{ id: string; fullName: string; mobile: string }[]>(ownersResult.data ?? []);
+  const owners = fromDatabase<{ id: string; fullName: string; mobile: string | null }[]>(ownersResult.data ?? []);
+  const clientDetails = fromDatabase<{
+    id: string;
+    altMobile: string | null;
+    email: string | null;
+    address: string | null;
+    notes: string | null;
+  }[]>(clientDetailsResult.data ?? []);
+  const clients = initialPanel === "clients" ? owners.map((owner) => {
+    const details = clientDetails.find((item) => item.id === owner.id);
+    return {
+      ...owner,
+      altMobile: details?.altMobile ?? null,
+      email: details?.email ?? null,
+      address: details?.address ?? null,
+      notes: details?.notes ?? null,
+      patients: allPatients.filter((patient) => patient.ownerId === owner.id)
+        .map((patient) => ({ id: patient.id, name: patient.name, patientNumber: patient.patientNumber, species: patient.species, breed: patient.breed })),
+    };
+  }) : [];
   const suppliers = fromDatabase<{ id: string; name: string }[]>(suppliersResult.data ?? []);
   const categories = fromDatabase<{ id: string; name: string }[]>(categoriesResult.data ?? []);
   const subscription = subscriptionResult.data ? {
@@ -210,6 +296,10 @@ export default async function PosPage({
         error: query.error,
         saved: query.saved === "1",
         dailySales,
+        selectedSaleId: query.saleId,
+        linkedPractices,
+        selectedClientId: query.clientId,
+        clients,
         salesFrom: toDateInput(salesFrom),
         salesTo: toDateInput(salesTo),
         canStockTake: session.role === "VET" || session.role === "SUPER_ADMIN",

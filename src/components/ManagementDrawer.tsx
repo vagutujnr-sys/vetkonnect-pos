@@ -1,19 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Boxes, PawPrint, Plus, Printer, Settings, Tags, Trash2, UsersRound, X } from "lucide-react";
+import { ArrowLeft, Boxes, PawPrint, Plus, Printer, Settings, Tags, Trash2, UsersRound, X } from "lucide-react";
 import {
   addInventoryCategoryAction,
+  addLinkedPracticeAction,
   checkInKennelPatientAction,
   checkOutKennelPatientAction,
+  createOwnerAction,
   removeInventoryCategoryAction,
   signOut,
+  switchLinkedPracticeAction,
 } from "@/server/actions";
 import { SEXES, SPECIES } from "@/lib/constants";
 import { formatMoney } from "@/lib/money";
-import { formatDateTime } from "@/lib/dates";
+import { formatDate, formatDateTime } from "@/lib/dates";
 import { IntegrationIdField } from "./IntegrationIdField";
 import { PrinterSetup } from "./PrinterSetup";
 import {
@@ -67,6 +70,16 @@ type KennelStay = {
   checkedOutByName: string | null;
 };
 type Owner = { id: string; fullName: string; mobile: string | null };
+type ClientRecord = {
+  id: string;
+  fullName: string;
+  mobile: string | null;
+  altMobile: string | null;
+  email: string | null;
+  address: string | null;
+  notes: string | null;
+  patients: { id: string; name: string; patientNumber: string; species: string; breed: string | null }[];
+};
 type Staff = { id: string; name: string; role: string; active: boolean };
 type Supplier = { id: string; name: string };
 type Category = { value: string; label: string };
@@ -83,7 +96,7 @@ type Settings = {
   receiptFooter: string | null;
   whatsappReceiptsEnabled: boolean;
 };
-type Section = "stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales";
+type Section = "stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales" | "practices" | "clients";
 
 export function ManagementDrawer({
   open,
@@ -93,6 +106,10 @@ export function ManagementDrawer({
   canManage,
   printerStorageKey,
   dailySales,
+  selectedSaleId: initialSaleId,
+  selectedClientId: initialClientId,
+  linkedPractices,
+  clients,
   salesFrom,
   salesTo,
   canStockTake,
@@ -115,7 +132,30 @@ export function ManagementDrawer({
   onOpen: (section: Section) => void;
   canManage: boolean;
   printerStorageKey: string;
-  dailySales: { id: string; receiptNumber: string; total: number; createdAt: Date; status: string }[];
+  selectedSaleId?: string;
+  selectedClientId?: string;
+  dailySales: {
+    id: string;
+    receiptNumber: string;
+    total: number;
+    createdAt: Date;
+    status: string;
+    items: { id: string; name: string; quantity: number; lineTotal: number }[];
+    payments: { method: string; received: number | null; changeGiven: number | null }[];
+  }[];
+  linkedPractices: {
+    currentPractice: { name: string; slug: string };
+    practices: {
+      id: string;
+      name: string;
+      slug: string;
+      status: string;
+      direction: "linked" | "owner";
+      subscriptionStatus: string;
+      currentPeriodEnd: string | null;
+    }[];
+  } | null;
+  clients: ClientRecord[];
   salesFrom: string;
   salesTo: string;
   canStockTake: boolean;
@@ -145,6 +185,10 @@ export function ManagementDrawer({
   const [categoryError, setCategoryError] = useState("");
   const [categoryMessage, setCategoryMessage] = useState("");
   const [categoryBusy, setCategoryBusy] = useState(false);
+  const [selectedSaleId, setSelectedSaleId] = useState<string | null>(initialSaleId ?? null);
+  const [selectedClientId, setSelectedClientId] = useState<string | null>(initialClientId ?? null);
+  const [clientQuery, setClientQuery] = useState("");
+  const [newClientOpen, setNewClientOpen] = useState(false);
   const router = useRouter();
   const filteredPatients = useMemo(() => {
     const query = patientQuery.trim().toLowerCase();
@@ -152,6 +196,18 @@ export function ManagementDrawer({
   }, [patientQuery, patients]);
   const completedSales = dailySales.filter((sale) => sale.status === "COMPLETED");
   const salesSymbol = settings?.currencySymbol ?? "$";
+  useEffect(() => {
+    setSelectedSaleId(initialSaleId ?? null);
+  }, [initialSaleId]);
+  useEffect(() => {
+    setSelectedClientId(initialClientId ?? null);
+  }, [initialClientId]);
+  const filteredClients = useMemo(() => {
+    const query = clientQuery.trim().toLowerCase();
+    return query
+      ? clients.filter((client) => `${client.fullName} ${client.mobile ?? ""} ${client.altMobile ?? ""} ${client.email ?? ""}`.toLowerCase().includes(query))
+      : clients;
+  }, [clientQuery, clients]);
 
   if (!open) return null;
 
@@ -163,7 +219,11 @@ export function ManagementDrawer({
     categories: "Stock categories",
     printers: "Printer Setup",
     sales: "Daily sales",
+    practices: "Linked practices",
+    clients: "Clients",
   }[section];
+  const selectedSale = dailySales.find((sale) => sale.id === selectedSaleId);
+  const selectedClient = clients.find((client) => client.id === selectedClientId);
 
   return (
     <div className="management-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
@@ -196,9 +256,9 @@ export function ManagementDrawer({
         </nav>
         <nav className="management-quicklinks" aria-label="Practice overview">
           <Link href="/pos?panel=sales" onClick={() => onOpen("sales")}>Daily sales</Link>
-          <Link href="/owners">Clients</Link>
+          <Link href="/pos?panel=clients" onClick={() => onOpen("clients")}>Clients</Link>
           <Link href="/clients-onboarding">Clientelle</Link>
-          {canManage ? <Link href="/admin/practices">Linked practices</Link> : null}
+          {canManage ? <Link href="/pos?panel=practices" onClick={() => onOpen("practices")}>Linked practices</Link> : null}
         </nav>
         <div className="management-content">
           {error ? <p className="banner danger">{error}</p> : null}
@@ -612,26 +672,151 @@ export function ManagementDrawer({
 
           {section === "sales" ? (
             <section>
-              <h3>Daily sales</h3>
-              <form action="/pos" method="get" className="grid-2" style={{ marginBottom: 16 }}>
-                <input type="hidden" name="panel" value="sales" />
-                <label className="field"><span>From</span><input type="date" name="from" defaultValue={salesFrom} /></label>
-                <label className="field"><span>To</span><input type="date" name="to" defaultValue={salesTo} /></label>
-                <button className="btn" type="submit">Apply</button>
-              </form>
-              <p className="totals">
-                <span>Completed · {completedSales.length}</span>
-                <span>{formatMoney(completedSales.reduce((total, sale) => total + sale.total, 0), salesSymbol)}</span>
-              </p>
-              <div className="management-list">
-                {dailySales.map((sale) => (
-                  <div className="management-row" key={sale.id}>
-                    <span><strong>{sale.receiptNumber}</strong><small>{formatDateTime(sale.createdAt)} · {sale.status}</small></span>
-                    <b>{formatMoney(sale.total, salesSymbol)}</b>
+              {selectedSale ? (
+                <>
+                  <button type="button" className="btn btn-quiet" onClick={() => setSelectedSaleId(null)}><ArrowLeft size={16} />Back to daily sales</button>
+                  <h3>{selectedSale.receiptNumber}</h3>
+                  <p className="management-empty">{formatDateTime(selectedSale.createdAt)} · {selectedSale.status}</p>
+                  <div className="management-list">
+                    {selectedSale.items.map((item) => (
+                      <div className="management-row" key={item.id}>
+                        <span><strong>{item.name} × {item.quantity}</strong></span>
+                        <b>{formatMoney(item.lineTotal, salesSymbol)}</b>
+                      </div>
+                    ))}
+                    {!selectedSale.items.length ? <p className="management-empty">No line items are available for this transaction.</p> : null}
                   </div>
-                ))}
-                {!dailySales.length ? <p className="management-empty">No sales for this date range.</p> : null}
-              </div>
+                  <p className="totals"><span>Total</span><span>{formatMoney(selectedSale.total, salesSymbol)}</span></p>
+                  {selectedSale.payments.map((payment, index) => (
+                    <p className="management-empty" key={`${payment.method}-${index}`}>
+                      {payment.method}{payment.received != null ? ` · Paid ${formatMoney(payment.received, salesSymbol)}` : ""}
+                      {payment.changeGiven != null && payment.changeGiven > 0 ? ` · Change ${formatMoney(payment.changeGiven, salesSymbol)}` : ""}
+                    </p>
+                  ))}
+                </>
+              ) : (
+                <>
+                  <h3>Daily sales</h3>
+                  <form action="/pos" method="get" className="grid-2" style={{ marginBottom: 16 }}>
+                    <input type="hidden" name="panel" value="sales" />
+                    <label className="field"><span>From</span><input type="date" name="from" defaultValue={salesFrom} /></label>
+                    <label className="field"><span>To</span><input type="date" name="to" defaultValue={salesTo} /></label>
+                    <button className="btn" type="submit">Apply</button>
+                  </form>
+                  <p className="totals">
+                    <span>Completed · {completedSales.length}</span>
+                    <span>{formatMoney(completedSales.reduce((total, sale) => total + sale.total, 0), salesSymbol)}</span>
+                  </p>
+                  <div className="management-list">
+                    {dailySales.map((sale) => (
+                      <button type="button" className="management-row" key={sale.id} onClick={() => setSelectedSaleId(sale.id)}>
+                        <span><strong>{sale.receiptNumber}</strong><small>{formatDateTime(sale.createdAt)} · {sale.status}</small></span>
+                        <b>{formatMoney(sale.total, salesSymbol)}</b>
+                      </button>
+                    ))}
+                    {!dailySales.length ? <p className="management-empty">No sales for this date range.</p> : null}
+                  </div>
+                </>
+              )}
+            </section>
+          ) : null}
+
+          {section === "practices" ? (
+            <section>
+              {linkedPractices ? (
+                <>
+                  <p className="management-empty">Each practice has separate records and a subscription. Switch practices here without leaving the management drawer.</p>
+                  <div className="management-list">
+                    <div className="management-row">
+                      <span><strong>{linkedPractices.currentPractice.name}</strong><small>Current practice · {linkedPractices.currentPractice.slug}</small></span>
+                    </div>
+                    {linkedPractices.practices.map((practice) => (
+                      <div className="management-row" key={practice.id}>
+                        <span>
+                          <strong>{practice.name}</strong>
+                          <small>{practice.slug} · {practice.status} · Subscription: {practice.subscriptionStatus}</small>
+                          {practice.currentPeriodEnd ? <small>Renews {formatDate(practice.currentPeriodEnd)}</small> : null}
+                        </span>
+                        <form action={switchLinkedPracticeAction}>
+                          <input type="hidden" name="direction" value={practice.direction} />
+                          {practice.direction === "linked" ? <input type="hidden" name="practiceOrganizationId" value={practice.id} /> : null}
+                          <button className="btn btn-quiet" type="submit">Switch</button>
+                        </form>
+                      </div>
+                    ))}
+                    {!linkedPractices.practices.length ? <p className="management-empty">No linked practices yet.</p> : null}
+                  </div>
+                  <h3>Add another practice</h3>
+                  <p className="management-empty">The new practice will use the same Super Admin account and have its own subscription.</p>
+                  <form action={addLinkedPracticeAction}>
+                    <label className="field"><span>Practice name</span><input name="practiceName" required minLength={2} /></label>
+                    <div className="grid-2">
+                      <label className="field"><span>Practice phone</span><input name="phone" defaultValue={settings?.phone ?? ""} required minLength={5} /></label>
+                      <label className="field"><span>Practice address</span><input name="address" defaultValue={settings?.address ?? ""} required minLength={5} /></label>
+                    </div>
+                    <label className="field">
+                      <span>Payment method</span>
+                      <select name="paymentMethod" defaultValue="PAYNOW">
+                        <option value="PAYNOW">Paynow · $5/month</option>
+                        <option value="VOUCHER">Subscription voucher · one month</option>
+                      </select>
+                    </label>
+                    <label className="field"><span>Voucher code (for voucher payment)</span><input name="voucherCode" autoComplete="off" maxLength={32} /></label>
+                    <button className="btn btn-primary" type="submit">Create practice and subscribe</button>
+                  </form>
+                </>
+              ) : <p className="management-empty">Linked practices are only available to Super Admins.</p>}
+            </section>
+          ) : null}
+
+          {section === "clients" ? (
+            <section>
+              {selectedClient ? (
+                <>
+                  <button type="button" className="btn btn-quiet" onClick={() => setSelectedClientId(null)}><ArrowLeft size={16} />Back to clients</button>
+                  <h3>{selectedClient.fullName}</h3>
+                  {[selectedClient.mobile, selectedClient.altMobile, selectedClient.email, selectedClient.address]
+                    .filter(Boolean)
+                    .map((detail) => <p className="management-empty" key={detail}>{detail}</p>)}
+                  {selectedClient.notes ? <p>{selectedClient.notes}</p> : null}
+                  <h4>Animals</h4>
+                  <div className="management-list">
+                    {selectedClient.patients.map((patient) => (
+                      <div className="management-row" key={patient.id}>
+                        <span><strong>{patient.name}</strong><small>{patient.breed || patient.species} · {patient.patientNumber}</small></span>
+                      </div>
+                    ))}
+                    {!selectedClient.patients.length ? <p className="management-empty">No active animals are registered to this client.</p> : null}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <h3>Clients</h3>
+                  <button type="button" className="btn btn-primary" onClick={() => setNewClientOpen((open) => !open)}>
+                    {newClientOpen ? "Cancel" : "Add client"}
+                  </button>
+                  {newClientOpen ? (
+                    <form action={createOwnerAction} style={{ marginTop: 16 }}>
+                      <label className="field"><span>Full name</span><input name="fullName" required minLength={2} /></label>
+                      <label className="field"><span>Mobile</span><input name="mobile" inputMode="tel" /></label>
+                      <label className="field"><span>Alternative mobile</span><input name="altMobile" /></label>
+                      <label className="field"><span>Email</span><input name="email" type="email" /></label>
+                      <label className="field"><span>Address</span><input name="address" /></label>
+                      <label className="field"><span>Notes</span><textarea name="notes" /></label>
+                      <button className="btn btn-primary" type="submit">Save client</button>
+                    </form>
+                  ) : null}
+                  <label className="field"><span>Find a client</span><input value={clientQuery} onChange={(event) => setClientQuery(event.target.value)} /></label>
+                  <div className="management-list">
+                    {filteredClients.map((client) => (
+                      <button type="button" className="management-row" key={client.id} onClick={() => setSelectedClientId(client.id)}>
+                        <span><strong>{client.fullName}</strong><small>{client.mobile || "No mobile"} · {client.patients.length} active animals</small></span>
+                      </button>
+                    ))}
+                    {!filteredClients.length ? <p className="management-empty">No matching clients.</p> : null}
+                  </div>
+                </>
+              )}
             </section>
           ) : null}
         </div>

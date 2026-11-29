@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { formatDateTime } from "@/lib/dates";
+import { formatDateTime, startOfDay, toDateInput } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { getClinicSettings } from "@/lib/clinic";
 import { fromDatabase, supabaseAdmin, throwDatabaseError } from "@/lib/supabase-admin";
@@ -21,7 +21,7 @@ export default async function SalesPage() {
       <h1>Sales</h1>
       <div className="list">
         {sales.map((sale) => (
-          <Link key={sale.id} href={`/sales/${sale.id}`}>
+          <Link key={sale.id} href={`/pos?panel=sales&saleId=${sale.id}&from=${toDateInput(startOfDay(sale.createdAt))}&to=${toDateInput(startOfDay(sale.createdAt))}`}>
             <span className="stack">
               <span className="row-title">{sale.receiptNumber}</span>
               <span className="row-meta">{formatDateTime(sale.createdAt)} · {sale.patient?.name || "No patient"} · {sale.status}</span>

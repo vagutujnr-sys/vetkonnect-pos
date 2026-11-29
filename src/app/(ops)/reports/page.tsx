@@ -40,12 +40,12 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
         <label className="field"><span>To</span><input type="date" name="to" defaultValue={toDateInput(to)} /></label>
         <button className="btn" type="submit">Apply</button>
       </form>
-      <ReportBody type={type} data={data} symbol={symbol} />
+      <ReportBody type={type} data={data} symbol={symbol} from={from} to={to} />
     </div>
   );
 }
 
-function ReportBody({ type, data, symbol }: { type: string; data: unknown; symbol: string }) {
+function ReportBody({ type, data, symbol, from, to }: { type: string; data: unknown; symbol: string; from: Date; to: Date }) {
   if (type === "staff" || type === "service" || type === "payments") {
     const rows = data as { name: string; count: number; total: number }[];
     return (
@@ -79,7 +79,7 @@ function ReportBody({ type, data, symbol }: { type: string; data: unknown; symbo
       <p className="totals"><span>Completed</span><span>{formatMoney(total, symbol)}</span></p>
       <div className="list">
         {sales.map((sale) => (
-          <Link key={sale.id} href={`/sales/${sale.id}`}>
+          <Link key={sale.id} href={`/pos?panel=sales&saleId=${sale.id}&from=${toDateInput(from)}&to=${toDateInput(to)}`}>
             <span className="stack"><span className="row-title">{sale.receiptNumber}</span><span className="row-meta">{formatDateTime(sale.createdAt)} · {sale.status}</span></span>
             <span>{formatMoney(sale.total, symbol)}</span>
           </Link>
