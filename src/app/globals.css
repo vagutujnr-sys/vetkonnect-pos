@@ -1008,6 +1008,18 @@ a.management-row:hover { background: #f6faf5; }
 .account-status { display: inline-block; padding: 3px 8px; border-radius: 999px; background: #f8efd9; color: #78530f; font-size: 0.7rem; font-weight: 750; }
 .account-status.active { background: var(--brand-soft); color: var(--brand-dark); }
 .account-status.suspended { background: var(--danger-bg); color: var(--danger); }
+.platform-practice-filters { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(160px, 220px) auto auto; align-items: end; gap: 12px; margin: 0 0 18px; }
+.platform-practice-filters label { display: grid; gap: 6px; color: #55665a; font-size: 0.72rem; font-weight: 700; }
+.platform-practice-filters input, .platform-practice-filters select { width: 100%; min-height: 42px; padding: 0 11px; border: 1px solid #dfe6de; border-radius: 7px; background: white; color: #293a2d; font: inherit; font-size: 0.8rem; }
+.platform-practice-filters .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 42px; white-space: nowrap; }
+.platform-filter-clear { min-height: 42px; display: inline-flex; align-items: center; color: #587261; font-size: 0.76rem; font-weight: 650; white-space: nowrap; }
+.platform-filter-clear:hover { color: #1d6b3a; text-decoration: underline; }
+.platform-pagination { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 16px; color: #748077; font-size: 0.74rem; }
+.platform-pagination nav { display: flex; align-items: center; gap: 10px; }
+.platform-pagination nav a, .platform-pagination nav > span:not(.platform-page-number) { display: inline-flex; align-items: center; gap: 4px; min-height: 34px; padding: 0 8px; border: 1px solid #e2e8e1; border-radius: 7px; color: #3c5543; font-weight: 650; }
+.platform-pagination nav a:hover { background: #f3f7f2; }
+.platform-pagination nav > .is-disabled { color: #a7b0a8 !important; }
+.platform-page-number { color: #526357; font-weight: 650; white-space: nowrap; }
 .account-status.revoked, .account-status.expired { background: #f0f1ef; color: #68736b; }
 
 .saas-site { --saas-ink: #17251c; --saas-muted: #68766b; --saas-green: #08633b; --saas-bright: #138d4a; --saas-paper: #fbfaf6; color: var(--saas-ink); background: var(--saas-paper); }
@@ -1547,6 +1559,8 @@ a.management-row:hover { background: #f6faf5; }
   .platform-secure { font-size: 0; }
   .platform-secure svg { width: 18px; height: 18px; }
   .platform-content { padding: 24px 16px 36px; }
+  .platform-practice-filters { grid-template-columns: 1fr 1fr; }
+  .platform-practice-filters .btn { width: 100%; }
 }
 
 @media (max-width: 520px) {
@@ -1561,6 +1575,11 @@ a.management-row:hover { background: #f6faf5; }
   .platform-count { padding: 4px 7px; font-size: 0.63rem; }
   .platform-intro { margin-bottom: 18px; }
   .platform-intro p { font-size: 0.8rem; }
+  .platform-practice-filters { grid-template-columns: 1fr; }
+  .platform-practice-filters .btn { grid-row: auto; }
+  .platform-pagination { align-items: flex-start; flex-direction: column; }
+  .platform-pagination nav { width: 100%; justify-content: space-between; gap: 4px; }
+  .platform-pagination nav a, .platform-pagination nav > span:not(.platform-page-number) { padding: 0 6px; font-size: 0.68rem; }
 }
 
 .analytics-intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; margin-bottom: 22px; }

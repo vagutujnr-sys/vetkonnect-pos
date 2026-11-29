@@ -670,6 +670,7 @@ export async function setOrganizationStatusAction(formData: FormData) {
     details: { slug: target.slug, status },
   });
   revalidatePath("/platform");
+  revalidatePath("/platform/practices");
 }
 
 export async function unlockWithPin(pin: string) {

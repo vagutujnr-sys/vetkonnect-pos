@@ -1,9 +1,8 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/session";
-import { fromDatabase, supabaseAdmin, throwDatabaseError } from "@/lib/supabase-admin";
+import { supabaseAdmin, throwDatabaseError } from "@/lib/supabase-admin";
 import { billingSupabaseAdmin } from "@/lib/billing-supabase";
-import { createSubscriptionVoucherAction, revokeSubscriptionVoucherAction, setOrganizationStatusAction } from "@/server/actions";
-import { tenantUrl } from "@/lib/tenant-url";
+import { createSubscriptionVoucherAction, revokeSubscriptionVoucherAction } from "@/server/actions";
 import { Building2, CheckCircle2, PauseCircle, Ticket, UsersRound } from "lucide-react";
 import { PlatformShell } from "@/components/PlatformShell";
 
@@ -18,28 +17,22 @@ export default async function PlatformPage({
   if (!session) redirect("/");
   if (session.role !== "PLATFORM_ADMIN") redirect("/home");
   const query = await searchParams;
-  const { data: organizationsData, error: organizationsError } = await supabaseAdmin()
-    .from("organizations")
-    .select("*")
-    .neq("slug", "0000000")
-    .order("created_at", { ascending: false });
-  throwDatabaseError(organizationsError);
-  const organizations = fromDatabase<{ id: string; name: string; slug: string; status: string }[]>(organizationsData ?? []);
-  const { data: usersData, error: usersError } = await supabaseAdmin()
-    .from("users")
-    .select("organization_id");
-  throwDatabaseError(usersError);
-  const users = fromDatabase<{ organizationId: string }[]>(usersData ?? []);
-  const { data: voucherData, error: voucherError } = await billingSupabaseAdmin()
-    .from("subscription_vouchers")
-    .select("*")
-    .order("created_at", { ascending: false });
-  if (voucherError) throw new Error(voucherError.message);
-  const teamSizes = new Map<string, number>();
-  for (const user of users) teamSizes.set(user.organizationId, (teamSizes.get(user.organizationId) ?? 0) + 1);
-  const activePractices = organizations.filter((organization) => organization.status === "ACTIVE").length;
-  const suspendedPractices = organizations.filter((organization) => organization.status === "SUSPENDED").length;
-  const practiceUserCount = organizations.reduce((total, organization) => total + (teamSizes.get(organization.id) ?? 0), 0);
+  const [
+    { count: totalPractices, error: totalPracticesError },
+    { count: activePractices, error: activePracticesError },
+    { count: suspendedPractices, error: suspendedPracticesError },
+    { count: practiceUserCount, error: practiceUserCountError },
+    { data: voucherData, error: voucherError },
+  ] = await Promise.all([
+    supabaseAdmin().from("organizations").select("id", { count: "exact", head: true }).neq("slug", "0000000"),
+    supabaseAdmin().from("organizations").select("id", { count: "exact", head: true }).neq("slug", "0000000").eq("status", "ACTIVE"),
+    supabaseAdmin().from("organizations").select("id", { count: "exact", head: true }).neq("slug", "0000000").eq("status", "SUSPENDED"),
+    supabaseAdmin().from("users").select("id", { count: "exact", head: true }).eq("is_demo", false).neq("role", "PLATFORM_ADMIN"),
+    billingSupabaseAdmin().from("subscription_vouchers").select("*").order("created_at", { ascending: false }),
+  ]);
+  for (const error of [totalPracticesError, activePracticesError, suspendedPracticesError, practiceUserCountError, voucherError]) {
+    throwDatabaseError(error);
+  }
   const activeVouchers = (voucherData ?? []).filter((voucher) => voucher.status === "ACTIVE").length;
   return (
     <PlatformShell userName={session.name} activePage="overview" title="Platform management">
@@ -55,59 +48,27 @@ export default async function PlatformPage({
             <article className="platform-stat-card">
               <span className="platform-stat-icon"><Building2 size={19} /></span>
               <span className="platform-stat-label">Total practices</span>
-              <strong>{organizations.length}</strong>
+              <strong>{totalPractices ?? 0}</strong>
               <small>Registered on the platform</small>
             </article>
             <article className="platform-stat-card">
               <span className="platform-stat-icon is-green"><CheckCircle2 size={19} /></span>
               <span className="platform-stat-label">Active practices</span>
-              <strong>{activePractices}</strong>
+              <strong>{activePractices ?? 0}</strong>
               <small>Approved and available</small>
             </article>
             <article className="platform-stat-card">
               <span className="platform-stat-icon is-amber"><PauseCircle size={19} /></span>
               <span className="platform-stat-label">Suspended practices</span>
-              <strong>{suspendedPractices}</strong>
+              <strong>{suspendedPractices ?? 0}</strong>
               <small>Access currently paused</small>
             </article>
             <article className="platform-stat-card">
               <span className="platform-stat-icon is-blue"><UsersRound size={19} /></span>
               <span className="platform-stat-label">Practice users</span>
-              <strong>{practiceUserCount}</strong>
+              <strong>{practiceUserCount ?? 0}</strong>
               <small>Across all practice accounts</small>
             </article>
-          </section>
-
-          <section className="platform-panel" id="practice-accounts">
-            <div className="platform-panel-head">
-              <div><h2>Practice accounts</h2><p>Review access and account status across the platform.</p></div>
-              <span className="platform-count">{organizations.length} accounts</span>
-            </div>
-            <div className="platform-table-wrap">
-              <table className="data platform-table">
-                <thead><tr><th>Practice</th><th>Practice URL</th><th>Team</th><th>Status</th><th>Access</th></tr></thead>
-                <tbody>
-                  {organizations.map((organization) => (
-                    <tr key={organization.id}>
-                      <td><strong>{organization.name}</strong></td>
-                      <td><a className="platform-practice-url" href={tenantUrl(organization.slug)} target="_blank" rel="noreferrer">{organization.slug}</a></td>
-                      <td>{teamSizes.get(organization.id) ?? 0}</td>
-                      <td><span className={`account-status ${organization.status.toLowerCase()}`}>{organization.status}</span></td>
-                      <td>
-                        <form action={setOrganizationStatusAction}>
-                          <input type="hidden" name="organizationId" value={organization.id} />
-                          <input type="hidden" name="status" value={organization.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE"} />
-                          <button className={`btn btn-small ${organization.status === "ACTIVE" ? "platform-suspend" : "platform-activate"}`} type="submit">
-                            {organization.status === "ACTIVE" ? "Suspend" : "Activate"}
-                          </button>
-                        </form>
-                      </td>
-                    </tr>
-                  ))}
-                  {!organizations.length ? <tr><td colSpan={5} className="platform-empty">No practice accounts yet.</td></tr> : null}
-                </tbody>
-              </table>
-            </div>
           </section>
 
           <section className="platform-voucher-area" id="subscription-vouchers">

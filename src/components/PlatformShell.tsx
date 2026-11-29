@@ -11,7 +11,7 @@ export function PlatformShell({
 }: {
   children: React.ReactNode;
   userName: string;
-  activePage: "overview" | "analytics";
+  activePage: "overview" | "analytics" | "practices";
   title: string;
 }) {
   return (
@@ -25,7 +25,7 @@ export function PlatformShell({
         <nav className="platform-nav" aria-label="Platform navigation">
           <Link className={activePage === "overview" ? "active" : ""} href="/platform"><LayoutDashboard size={18} />Overview</Link>
           <Link className={activePage === "analytics" ? "active" : ""} href="/platform/analytics"><CheckCircle2 size={18} />Analytics</Link>
-          <Link href="/platform#practice-accounts"><Building2 size={18} />Practice accounts</Link>
+          <Link className={activePage === "practices" ? "active" : ""} href="/platform/practices"><Building2 size={18} />Surgeries</Link>
           <Link href="/platform#subscription-vouchers"><Ticket size={18} />Subscription vouchers</Link>
         </nav>
         <div className="platform-sidebar-footer">
