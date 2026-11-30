@@ -316,6 +316,22 @@ export async function addVisitMedication(actor: Actor, input: {
   if (isExpired(batch.expiryDate)) throw new Error(`${medication.name} batch ${batch.batchNumber} is expired and cannot be dispensed.`);
   const onHand = await quantityOnHand("MEDICATION", medication.id, batch.id);
   if (onHand < input.quantity) throw new Error(`Only ${onHand} remaining in batch ${batch.batchNumber}.`);
+  const { data: lotRows, error: lotError } = await supabaseAdmin().from("inventory_lots")
+    .select("quantity_remaining,unit_selling_price,is_opening_balance,received_at")
+    .eq("organization_id", actor.organizationId).eq("branch_id", actor.branchId)
+    .eq("item_type", "MEDICATION").eq("item_id", medication.id).eq("medication_batch_id", batch.id)
+    .gt("quantity_remaining", 0)
+    .order("is_opening_balance", { ascending: false }).order("received_at", { ascending: true });
+  throwDatabaseError(lotError);
+  let pricedQuantity = input.quantity;
+  let medicationTotal = 0;
+  for (const lot of fromDatabase<{ quantityRemaining: number; unitSellingPrice: number }[]>(lotRows ?? [])) {
+    if (pricedQuantity <= 0) break;
+    const allocated = Math.min(pricedQuantity, lot.quantityRemaining);
+    medicationTotal += Math.round((allocated * lot.unitSellingPrice + Number.EPSILON) * 100) / 100;
+    pricedQuantity -= allocated;
+  }
+  if (pricedQuantity > 0.000001) throw new Error("Medicine stock changed; refresh the visit and try again.");
   const { data: serviceRows, error: serviceError } = await supabaseAdmin().from("visit_services").select("service_id")
     .eq("organization_id", actor.organizationId).eq("visit_id", visit.id);
   throwDatabaseError(serviceError);
@@ -329,7 +345,8 @@ export async function addVisitMedication(actor: Actor, input: {
   }
   return insertRow("visit_medications", {
     id: id(), organizationId: actor.organizationId, visitId: visit.id, medicationId: medication.id, batchId: batch.id,
-    name: `${medication.name} · ${batch.batchNumber}`, quantity: input.quantity, unitPrice: included ? 0 : medication.sellingPrice,
+    name: `${medication.name} · ${batch.batchNumber}`, quantity: input.quantity,
+    unitPrice: included ? 0 : medicationTotal / input.quantity,
     dose: input.dose?.trim() || null, instructions: input.instructions?.trim() || null,
   });
 }
@@ -388,15 +405,21 @@ export async function confirmVaccination(actor: Actor, input: {
     batchNumber: batch.batchNumber, expiryDate: batch.expiryDate, dose: input.dose?.trim() || line.dose || `${line.quantity}`,
     administeredAt: when, nextDue: input.nextDue ? new Date(input.nextDue) : null, veterinarianId: vetId,
   });
-  const movementId = id();
-  const { error: movementError } = await supabaseAdmin().from("stock_movements").insert(toDatabase({
-    id: movementId, ...org(actor), itemType: "MEDICATION", itemId: line.medicationId, batchId: batch.id,
-    quantity: -line.quantity, movementType: "DISPENSED", relatedType: "VACCINATION", relatedId: vaccination.id,
-    userId: actor.id, reason: `Vaccination ${batch.batchNumber}`,
-  }) as never);
-  throwDatabaseError(movementError);
+  const { data: dispensedUnitCostPrice, error: dispenseError } = await supabaseAdmin().rpc("consume_medication_lot_stock", {
+    p_organization_id: actor.organizationId,
+    p_branch_id: actor.branchId,
+    p_user_id: actor.id,
+    p_medication_id: line.medicationId,
+    p_batch_id: batch.id,
+    p_quantity: line.quantity,
+    p_related_type: "VACCINATION",
+    p_related_id: vaccination.id,
+    p_reason: `Vaccination ${batch.batchNumber}`,
+  });
+  throwDatabaseError(dispenseError);
   const { error: lineError } = await supabaseAdmin().from("visit_medications").update(toDatabase({
     dispensed: true, vaccinationId: vaccination.id, dose: input.dose?.trim() || line.dose,
+    dispensedUnitCostPrice,
   }) as never).eq("organization_id", actor.organizationId).eq("id", line.id);
   throwDatabaseError(lineError);
   if (!visit.veterinarianId) {
@@ -446,7 +469,7 @@ export async function recordExternalVaccination(actor: Actor, input: {
 }
 
 export async function payVisit(actor: Actor, input: {
-  visitId: string; method: string; received?: number | null; reference?: string | null;
+  visitId: string; method: string; received?: number | null; reference?: string | null; expectedTotal?: number;
 }) {
   const visit = await findRow<{
     id: string; status: string; patientId: string; ownerId: string; veterinarianId: string | null;
@@ -472,13 +495,15 @@ export async function payVisit(actor: Actor, input: {
     })),
     ...medications.map((medication) => ({
       itemType: "MEDICATION" as const, itemId: medication.medicationId, batchId: medication.batchId,
-      name: medication.name, quantity: medication.quantity, unitPrice: medication.unitPrice, skipStock: medication.dispensed,
+      name: medication.name, quantity: medication.quantity, unitPrice: medication.unitPrice,
+      useLotPrice: !medication.dispensed && medication.unitPrice !== 0, skipStock: medication.dispensed,
     })),
   ];
   if (!lines.length) throw new Error("Add a service or medicine before taking payment.");
   const vetId = visit.veterinarianId || (actor.role === "VET" || actor.role === "SUPER_ADMIN" ? actor.id : null);
   const sale = await commitSale(actor, {
     lines, method: input.method, received: input.received, reference: input.reference,
+    expectedTotal: input.expectedTotal,
     patientId: visit.patientId, ownerId: visit.ownerId, visitId: visit.id, veterinarianId: vetId,
     timelineTitle: diagnoses[0]?.label ? `Consultation · ${diagnoses[0].label}` : "Consultation",
     timelineSummary: [visit.presentingComplaint, services.map((service) => service.name).join(", ")].filter(Boolean).join(" · "),
@@ -557,12 +582,16 @@ export async function buildDirectSaleLines(
       if (!medication?.active || !batch || batch.medicationId !== medication.id) throw new Error("Choose a medicine batch.");
       resolved.push({
         itemType: "MEDICATION", itemId: medication.id, batchId: batch.id,
-        name: `${medication.name} · ${batch.batchNumber}`, quantity: line.quantity, unitPrice: medication.sellingPrice,
+        name: `${medication.name} · ${batch.batchNumber}`, quantity: line.quantity,
+        unitPrice: medication.sellingPrice, useLotPrice: true,
       });
     } else {
       const product = await findRow<{ id: string; name: string; sellingPrice: number; active: boolean }>("products", session.organizationId, line.itemId);
       if (!product || !product.active) throw new Error("A product is no longer available.");
-      resolved.push({ itemType: "PRODUCT", itemId: product.id, name: product.name, quantity: line.quantity, unitPrice: product.sellingPrice });
+      resolved.push({
+        itemType: "PRODUCT", itemId: product.id, name: product.name, quantity: line.quantity,
+        unitPrice: product.sellingPrice, useLotPrice: true,
+      });
     }
   }
   return resolved;

@@ -16,7 +16,7 @@ export default async function VisitPage({ params }: { params: Promise<{ id: stri
   throwDatabaseError(visitError);
   if (!visitData) notFound();
   const visit = fromDatabase<{
-    id: string; status: string; patientId: string; step: string; veterinarianId: string | null;
+    id: string; status: string; patientId: string; branchId: string; step: string; veterinarianId: string | null;
     presentingComplaint: string | null; history: string | null; weight: number | null; temperature: number | null;
     examination: string | null; treatmentNotes: string | null; clinicalNotes: string | null; followUpDate: Date | null;
   }>(visitData);
@@ -27,7 +27,7 @@ export default async function VisitPage({ params }: { params: Promise<{ id: stri
     redirect(sale ? `/receipts/${sale.id}` : `/patients/${visit.patientId}`);
   }
   const [patientResult, serviceLinesResult, medicationLinesResult, diagnosesResult, servicesResult,
-    suggestionsResult, methodsResult, vetsResult, settings, medicines] = await Promise.all([
+    suggestionsResult, methodsResult, vetsResult, settings, medicines, inventoryLotsResult] = await Promise.all([
     client.from("patients").select("*").eq("organization_id", session.organizationId).eq("id", visit.patientId).maybeSingle(),
     client.from("visit_services").select("*").eq("organization_id", session.organizationId).eq("visit_id", visit.id),
     client.from("visit_medications").select("*").eq("organization_id", session.organizationId).eq("visit_id", visit.id),
@@ -38,8 +38,12 @@ export default async function VisitPage({ params }: { params: Promise<{ id: stri
     client.from("users").select("id,name").eq("organization_id", session.organizationId).eq("active", true).in("role", ["VET", "SUPER_ADMIN"]).order("name"),
     getClinicSettings(),
     medicationCatalog(),
+    client.from("inventory_lots")
+      .select("item_id,medication_batch_id,quantity_remaining,unit_selling_price,is_opening_balance,received_at")
+      .eq("organization_id", session.organizationId).eq("branch_id", visit.branchId)
+      .eq("item_type", "MEDICATION").gt("quantity_remaining", 0),
   ]);
-  for (const result of [patientResult, serviceLinesResult, medicationLinesResult, diagnosesResult, servicesResult, suggestionsResult, methodsResult, vetsResult]) {
+  for (const result of [patientResult, serviceLinesResult, medicationLinesResult, diagnosesResult, servicesResult, suggestionsResult, methodsResult, vetsResult, inventoryLotsResult]) {
     throwDatabaseError(result.error);
   }
   if (!patientResult.data) notFound();
@@ -54,19 +58,26 @@ export default async function VisitPage({ params }: { params: Promise<{ id: stri
   const owner = fromDatabase<{ fullName: string; mobile: string }>(ownerData);
   const serviceLines = fromDatabase<{ serviceId: string; name: string; price: number; quantity: number }[]>(serviceLinesResult.data ?? []);
   const medicationLines = fromDatabase<{
-    id: string; medicationId: string; name: string; quantity: number; unitPrice: number; dispensed: boolean;
+    id: string; medicationId: string; batchId: string | null; name: string; quantity: number; unitPrice: number; dispensed: boolean;
   }[]>(medicationLinesResult.data ?? []);
+  const medicationLots = fromDatabase<{
+    itemId: string; medicationBatchId: string | null; quantityRemaining: number; unitSellingPrice: number;
+    isOpeningBalance: boolean; receivedAt: Date;
+  }[]>(inventoryLotsResult.data ?? []);
   const diagnoses = fromDatabase<{ id: string; label: string }[]>(diagnosesResult.data ?? []);
-  const services = fromDatabase<{ id: string; name: string; category: string; price: number }[]>(servicesResult.data ?? []);
+  const services = fromDatabase<{ id: string; name: string; category: string; price: number; taxable: boolean }[]>(servicesResult.data ?? []);
   const suggestions = fromDatabase<{ serviceId: string; medicationId: string }[]>(suggestionsResult.data ?? []);
   const methods = fromDatabase<{ name: string }[]>(methodsResult.data ?? []);
   const vets = fromDatabase<{ id: string; name: string }[]>(vetsResult.data ?? []);
   return (
     <VisitWizard
       symbol={settings?.currencySymbol ?? "$"}
+      taxRate={settings?.taxRate ?? 0}
       vets={vets.map((vet) => ({ id: vet.id, name: vet.name }))}
       methods={methods.map((method) => method.name)}
-      services={services.map((service) => ({ id: service.id, name: service.name, category: service.category, price: service.price }))}
+      services={services.map((service) => ({
+        id: service.id, name: service.name, category: service.category, price: service.price, taxable: service.taxable,
+      }))}
       suggestions={suggestions.map((item) => ({ serviceId: item.serviceId, medicationId: item.medicationId }))}
       medicines={medicines.map((medicine) => ({
         id: medicine.id,
@@ -120,7 +131,24 @@ export default async function VisitPage({ params }: { params: Promise<{ id: stri
           medicationId: line.medicationId,
           name: line.name,
           quantity: line.quantity,
-          unitPrice: line.unitPrice,
+          unitPrice: (() => {
+            if (line.dispensed || line.unitPrice === 0 || !line.batchId) return line.unitPrice;
+            const lots = medicationLots.filter((lot) =>
+              lot.itemId === line.medicationId && lot.medicationBatchId === line.batchId,
+            ).sort((a, b) => {
+              if (a.isOpeningBalance !== b.isOpeningBalance) return a.isOpeningBalance ? -1 : 1;
+              return new Date(a.receivedAt).getTime() - new Date(b.receivedAt).getTime();
+            });
+            let remaining = line.quantity;
+            let total = 0;
+            for (const lot of lots) {
+              if (remaining <= 0) break;
+              const quantity = Math.min(remaining, lot.quantityRemaining);
+              total += Math.round((quantity * lot.unitSellingPrice + Number.EPSILON) * 100) / 100;
+              remaining -= quantity;
+            }
+            return remaining <= 0.000001 ? total / line.quantity : line.unitPrice;
+          })(),
           dispensed: line.dispensed,
           category: medicines.find((medicine) => medicine.id === line.medicationId)?.category ?? "",
         })),

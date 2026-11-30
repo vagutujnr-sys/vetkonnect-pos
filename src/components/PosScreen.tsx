@@ -42,7 +42,10 @@ type Item = {
   stockOnHand?: number;
   searchText?: string;
   batches?: { id: string; batchNumber: string; onHand: number; expired: boolean; expiry: string }[];
+  lots?: { id: string; batchId: string | null; quantity: number; costPrice: number; sellingPrice: number }[];
 };
+
+type PriceTier = { quantity: number; sellingPrice: number };
 
 type CartLine = {
   key: string;
@@ -53,13 +56,34 @@ type CartLine = {
   price: number;
   quantity: number;
   max?: number;
+  taxable?: boolean;
+  pricingTiers?: PriceTier[];
 };
+
+function roundMoney(value: number) {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function priceForQuantity(tiers: PriceTier[] | undefined, quantity: number, fallbackPrice: number) {
+  if (!tiers?.length) return roundMoney(fallbackPrice * quantity);
+  let remaining = quantity;
+  let total = 0;
+  for (const tier of tiers) {
+    if (remaining <= 0) break;
+    const allocated = Math.min(remaining, tier.quantity);
+    total += roundMoney(allocated * tier.sellingPrice);
+    remaining -= allocated;
+  }
+  if (remaining > 0) throw new Error("Not enough priced stock is available. Refresh inventory and try again.");
+  return roundMoney(total);
+}
 
 type PosCategory = { value: string; label: string };
 type Subscription = { status: string; currentPeriodEnd: string | null } | null;
 
 export function PosScreen({
   symbol,
+  taxRate,
   methods,
   items,
   patients,
@@ -73,6 +97,7 @@ export function PosScreen({
   management,
 }: {
   symbol: string;
+  taxRate: number;
   methods: string[];
   items: Item[];
   patients: { id: string; label: string; name?: string; ownerId: string | null }[];
@@ -84,7 +109,7 @@ export function PosScreen({
   categories: PosCategory[];
   subscription: Subscription;
   management: {
-    initialPanel?: "stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales" | "practices" | "clients";
+    initialPanel?: "stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales" | "practices" | "clients" | "expenses";
     selectedSaleId?: string;
     selectedClientId?: string;
     error?: string;
@@ -99,6 +124,18 @@ export function PosScreen({
       items: { id: string; name: string; quantity: number; lineTotal: number }[];
       payments: { method: string; received: number | null; changeGiven: number | null }[];
     }[];
+    canManageExpenses: boolean;
+    expenses: {
+      id: string;
+      amount: number;
+      purpose: string;
+      expenseDate: Date;
+      createdAt: Date;
+      createdByName: string;
+    }[];
+    expensePage: number;
+    expensePageCount: number;
+    expenseTotalCount: number;
     linkedPractices: {
       currentPractice: { name: string; slug: string };
       practices: {
@@ -176,7 +213,7 @@ export function PosScreen({
   const [error, setError] = useState("");
   const [customName, setCustomName] = useState("Consultation");
   const [customFee, setCustomFee] = useState("");
-  const [drawerSection, setDrawerSection] = useState<"stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales" | "practices" | "clients">(management.initialPanel ?? "stock");
+  const [drawerSection, setDrawerSection] = useState<"stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales" | "practices" | "clients" | "expenses">(management.initialPanel ?? "stock");
   const [drawerOpen, setDrawerOpen] = useState(Boolean(management.initialPanel));
   const [online, setOnline] = useState(true);
   const [saleError, setSaleError] = useState("");
@@ -299,7 +336,15 @@ export function PosScreen({
   const activePage = Math.min(page, pageCount - 1);
   const pageItems = results.slice(activePage * 8, activePage * 8 + 8);
 
-  const total = cart.reduce((sum, line) => sum + line.price * line.quantity, 0);
+  const subtotal = roundMoney(cart.reduce(
+    (sum, line) => sum + priceForQuantity(line.pricingTiers, line.quantity, line.price),
+    0,
+  ));
+  const tax = roundMoney(cart.reduce(
+    (sum, line) => sum + (line.taxable ? priceForQuantity(line.pricingTiers, line.quantity, line.price) * taxRate : 0),
+    0,
+  ));
+  const total = roundMoney(subtotal + tax);
   const change = Number(received || 0) - total;
 
   async function checkout() {
@@ -334,6 +379,7 @@ export function PosScreen({
         method,
         received: Number(received),
         reference,
+        expectedTotal: total,
         lines: cart.map((line) => ({
           itemType: line.itemType,
           itemId: line.itemId || undefined,
@@ -396,7 +442,13 @@ export function PosScreen({
     setSaleRecordLink("");
     setCart((lines) => {
       if (next <= 0) return lines.filter((row) => row.key !== key);
-      return lines.map((row) => (row.key === key ? { ...row, quantity: next } : row));
+      return lines.map((row) => (row.key === key ? {
+        ...row,
+        quantity: next,
+        price: row.pricingTiers?.length
+          ? priceForQuantity(row.pricingTiers, next, row.price) / next
+          : row.price,
+      } : row));
     });
   }
 
@@ -412,6 +464,9 @@ export function PosScreen({
         return;
       }
       const key = `${item.itemId}-${batch.id}`;
+      const pricingTiers = item.lots
+        ?.filter((lot) => lot.batchId === batch.id && lot.quantity > 0)
+        .map((lot) => ({ quantity: lot.quantity, sellingPrice: lot.sellingPrice }));
       const existing = cart.find((line) => line.key === key);
       if (existing && existing.quantity + 1 > batch.onHand) {
         setError(`Only ${batch.onHand} left in batch ${batch.batchNumber}.`);
@@ -420,7 +475,12 @@ export function PosScreen({
       setCart((lines) => {
         const current = lines.find((line) => line.key === key);
         if (current) {
-          return lines.map((line) => (line.key === key ? { ...line, quantity: line.quantity + 1 } : line));
+          const quantity = current.quantity + 1;
+          return lines.map((line) => (line.key === key ? {
+            ...line,
+            quantity,
+            price: pricingTiers?.length ? priceForQuantity(pricingTiers, quantity, item.price) / quantity : line.price,
+          } : line));
         }
         return [
           ...lines,
@@ -430,9 +490,10 @@ export function PosScreen({
             itemId: item.itemId,
             batchId: batch.id,
             name: `${item.name} · ${batch.batchNumber}`,
-            price: item.price,
+            price: pricingTiers?.length ? priceForQuantity(pricingTiers, 1, item.price) : item.price,
             quantity: 1,
             max: batch.onHand,
+            pricingTiers,
           },
         ];
       });
@@ -440,6 +501,9 @@ export function PosScreen({
     }
     if (item.itemType === "PRODUCT") {
       const max = item.stockOnHand ?? 0;
+      const pricingTiers = item.lots
+        ?.filter((lot) => lot.batchId == null && lot.quantity > 0)
+        .map((lot) => ({ quantity: lot.quantity, sellingPrice: lot.sellingPrice }));
       const existing = cart.find((line) => line.key === item.key);
       if (existing && existing.quantity + 1 > max) {
         setError(`Only ${max} left of ${item.name}.`);
@@ -451,15 +515,29 @@ export function PosScreen({
       }
       setCart((lines) => {
         const current = lines.find((line) => line.key === item.key);
-        if (current) return lines.map((line) => (line.key === item.key ? { ...line, quantity: line.quantity + 1 } : line));
-        return [...lines, { key: item.key, itemType: item.itemType, itemId: item.itemId, name: item.name, price: item.price, quantity: 1, max }];
+        if (current) {
+          const quantity = current.quantity + 1;
+          return lines.map((line) => (line.key === item.key ? {
+            ...line,
+            quantity,
+            price: pricingTiers?.length ? priceForQuantity(pricingTiers, quantity, item.price) / quantity : line.price,
+          } : line));
+        }
+        return [...lines, {
+          key: item.key, itemType: item.itemType, itemId: item.itemId, name: item.name,
+          price: pricingTiers?.length ? priceForQuantity(pricingTiers, 1, item.price) : item.price,
+          quantity: 1, max, pricingTiers,
+        }];
       });
       return;
     }
     setCart((lines) => {
       const existing = lines.find((line) => line.key === item.key);
       if (existing) return lines.map((line) => (line.key === item.key ? { ...line, quantity: line.quantity + 1 } : line));
-      return [...lines, { key: item.key, itemType: item.itemType, itemId: item.itemId, name: item.name, price: item.price, quantity: 1 }];
+      return [...lines, {
+        key: item.key, itemType: item.itemType, itemId: item.itemId, name: item.name,
+        price: item.price, quantity: 1, taxable: item.taxable,
+      }];
     });
   }
 
@@ -595,6 +673,11 @@ export function PosScreen({
         section={drawerSection}
         printerStorageKey={printerStorageKey}
         dailySales={management.dailySales}
+        canManageExpenses={management.canManageExpenses}
+        expenses={management.expenses}
+        expensePage={management.expensePage}
+        expensePageCount={management.expensePageCount}
+        expenseTotalCount={management.expenseTotalCount}
         selectedSaleId={management.selectedSaleId}
         selectedClientId={management.selectedClientId}
         linkedPractices={management.linkedPractices}
@@ -732,7 +815,10 @@ export function PosScreen({
                           <span className="row-title">{line.name}</span>
                           <span className="row-meta">{kind} · {formatMoney(line.price, symbol)} each</span>
                         </span>
-                        <strong className="cart-line-total">{formatMoney(line.price * line.quantity, symbol)}</strong>
+                        <strong className="cart-line-total">{formatMoney(
+                          priceForQuantity(line.pricingTiers, line.quantity, line.price),
+                          symbol,
+                        )}</strong>
                       </div>
                       <span className="stepper">
                         <button type="button" aria-label={`Decrease ${line.name}`} onClick={() => changeQty(line.key, line.quantity - 1)}>−</button>
@@ -767,6 +853,12 @@ export function PosScreen({
           </div>
           <div className="pos-cart-bottom">
             <div className="pos-cart-summary">
+              {tax > 0 ? (
+                <>
+                  <div className="totals"><span>Subtotal</span><span>{formatMoney(subtotal, symbol)}</span></div>
+                  <div className="totals"><span>Tax</span><span>{formatMoney(tax, symbol)}</span></div>
+                </>
+              ) : null}
               <div className="totals"><span>Total</span><span>{formatMoney(total, symbol)}</span></div>
             </div>
             {saleError ? <p className="pos-cart-error" role="alert">{saleError}</p> : null}

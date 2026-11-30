@@ -20,6 +20,8 @@ type Tables = Record<
   | "medication_batches"
   | "products"
   | "stock_movements"
+  | "inventory_lots"
+  | "expenses"
   | "visits"
   | "visit_services"
   | "visit_medications"
@@ -76,6 +78,62 @@ export type Database = {
           p_notes: string | null;
           p_timeline_title: string | null;
           p_timeline_summary: string | null;
+          p_expected_total: number | null;
+        };
+        Returns: Record<string, unknown>;
+      };
+      receive_inventory_lot: {
+        Args: {
+          p_organization_id: string;
+          p_branch_id: string;
+          p_user_id: string;
+          p_item_type: string;
+          p_item_id: string;
+          p_quantity: number;
+          p_unit_cost_price: number;
+          p_unit_selling_price: number;
+          p_supplier_id: string | null;
+          p_batch_number: string | null;
+          p_expiry_date: string | null;
+          p_reason: string | null;
+        };
+        Returns: Record<string, unknown>;
+      };
+      adjust_inventory_lot_stock: {
+        Args: {
+          p_organization_id: string;
+          p_branch_id: string;
+          p_user_id: string;
+          p_item_type: string;
+          p_item_id: string;
+          p_batch_id: string | null;
+          p_actual: number;
+          p_reason: string;
+        };
+        Returns: Record<string, unknown>;
+      };
+      consume_medication_lot_stock: {
+        Args: {
+          p_organization_id: string;
+          p_branch_id: string;
+          p_user_id: string;
+          p_medication_id: string;
+          p_batch_id: string;
+          p_quantity: number;
+          p_related_type: string;
+          p_related_id: string;
+          p_reason: string;
+        };
+        Returns: number;
+      };
+      record_expense: {
+        Args: {
+          p_expense_id: string;
+          p_organization_id: string;
+          p_branch_id: string;
+          p_user_id: string;
+          p_amount: number;
+          p_purpose: string;
         };
         Returns: Record<string, unknown>;
       };

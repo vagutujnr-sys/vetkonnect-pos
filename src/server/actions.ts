@@ -1070,6 +1070,7 @@ export async function payVisitAction(input: {
   method: string;
   received?: number | null;
   reference?: string | null;
+  expectedTotal?: number;
 }) {
   const user = await actor();
   try {
@@ -1095,6 +1096,7 @@ export async function checkoutAction(input: {
   method: string;
   received?: number | null;
   reference?: string | null;
+  expectedTotal?: number;
 }) {
   const user = await actor();
   try {
@@ -1150,6 +1152,7 @@ export async function checkoutAction(input: {
       method: input.method,
       received: input.received,
       reference: input.reference,
+      expectedTotal: input.expectedTotal,
       patientId: patient?.id,
       ownerId,
       veterinarianId: user.role === "VET" || user.role === "SUPER_ADMIN" ? user.id : null,
@@ -1297,6 +1300,7 @@ export async function receiveAction(formData: FormData) {
         quantity: num(formData, "quantity") ?? 0,
         supplierId: text(formData, "supplierId"),
         costPrice: num(formData, "costPrice"),
+        sellingPrice: num(formData, "sellingPrice"),
         reason: text(formData, "reason"),
       });
     } else {
@@ -1307,6 +1311,7 @@ export async function receiveAction(formData: FormData) {
         quantity: num(formData, "quantity") ?? 0,
         supplierId: text(formData, "supplierId"),
         costPrice: num(formData, "costPrice"),
+        sellingPrice: num(formData, "sellingPrice"),
         reason: text(formData, "reason"),
       });
     }
@@ -1314,6 +1319,37 @@ export async function receiveAction(formData: FormData) {
   } catch (error) {
     bubble(error);
     redirectToPos("stock", error instanceof Error ? error.message : "Could not receive stock");
+  }
+}
+
+export async function recordExpenseAction(formData: FormData) {
+  const user = await actor();
+  const amount = num(formData, "amount");
+  const purpose = text(formData, "purpose");
+  try {
+    if (user.role !== "ADMIN" && user.role !== "SUPER_ADMIN") {
+      throw new Error("Only a practice administrator can record expenses.");
+    }
+    if (amount == null || amount < 0.01 || amount > 9999999999.99) {
+      throw new Error("Enter an expense amount between 0.01 and 9,999,999,999.99.");
+    }
+    if (purpose.length < 1 || purpose.length > 250) {
+      throw new Error("Describe the expense in 1 to 250 characters.");
+    }
+    const { error } = await supabaseAdmin().rpc("record_expense", {
+      p_expense_id: id(),
+      p_organization_id: user.organizationId,
+      p_branch_id: user.branchId,
+      p_user_id: user.id,
+      p_amount: amount,
+      p_purpose: purpose,
+    });
+    throwDatabaseError(error);
+    revalidatePath("/pos");
+    return { ok: true as const };
+  } catch (error) {
+    bubble(error);
+    return { ok: false as const, error: error instanceof Error ? error.message : "Could not record expense." };
   }
 }
 

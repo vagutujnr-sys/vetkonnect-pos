@@ -13,9 +13,12 @@ export type SaleLine = {
   itemType: "SERVICE" | "MEDICATION" | "PRODUCT" | "CUSTOM";
   itemId: string;
   batchId?: string | null;
+  inventoryLotId?: string | null;
   name: string;
   quantity: number;
   unitPrice: number;
+  unitCostPrice?: number | null;
+  useLotPrice?: boolean;
   skipStock?: boolean;
 };
 
@@ -32,12 +35,16 @@ type CommitSaleInput = {
   notes?: string | null;
   timelineTitle?: string;
   timelineSummary?: string;
+  expectedTotal?: number;
 };
 
 export async function commitSale(actor: Actor, input: CommitSaleInput) {
   if (!input.lines.length) throw new Error("Add at least one item.");
   if (input.lines.some((line) => line.quantity <= 0 || !Number.isFinite(line.unitPrice) || line.unitPrice < 0)) {
     throw new Error("Sale lines must have a valid quantity and price.");
+  }
+  if (input.expectedTotal != null && (!Number.isFinite(input.expectedTotal) || input.expectedTotal < 0)) {
+    throw new Error("Sale total is invalid. Review the cart and try again.");
   }
   const { data, error } = await supabaseAdmin().rpc("create_sale", {
     p_sale_id: input.saleId ?? id(),
@@ -55,6 +62,7 @@ export async function commitSale(actor: Actor, input: CommitSaleInput) {
     p_notes: input.notes ?? null,
     p_timeline_title: input.timelineTitle ?? null,
     p_timeline_summary: input.timelineSummary ?? null,
+    p_expected_total: input.expectedTotal ?? null,
   });
   throwDatabaseError(error);
   return fromDatabase<{ id: string; receiptNumber: string; total: number; status: string }>(data);

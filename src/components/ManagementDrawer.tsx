@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Boxes, PawPrint, Plus, Printer, Settings, Tags, Trash2, UsersRound, X } from "lucide-react";
+import { ArrowLeft, Banknote, Boxes, PawPrint, Plus, Printer, Settings, Tags, Trash2, UsersRound, X } from "lucide-react";
 import {
   addInventoryCategoryAction,
   addLinkedPracticeAction,
@@ -13,6 +13,7 @@ import {
   deleteProductAction,
   deleteSaleAction,
   removeInventoryCategoryAction,
+  recordExpenseAction,
   saveSaleDateAction,
   saveSaleFolioAction,
   signOut,
@@ -105,7 +106,7 @@ type Settings = {
   receiptFooter: string | null;
   whatsappReceiptsEnabled: boolean;
 };
-type Section = "stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales" | "practices" | "clients";
+type Section = "stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales" | "practices" | "clients" | "expenses";
 
 export function ManagementDrawer({
   open,
@@ -113,8 +114,13 @@ export function ManagementDrawer({
   onClose,
   onOpen,
   canManage,
+  canManageExpenses,
   printerStorageKey,
   dailySales,
+  expenses,
+  expensePage,
+  expensePageCount,
+  expenseTotalCount,
   selectedSaleId: initialSaleId,
   selectedClientId: initialClientId,
   linkedPractices,
@@ -140,6 +146,7 @@ export function ManagementDrawer({
   onClose: () => void;
   onOpen: (section: Section) => void;
   canManage: boolean;
+  canManageExpenses: boolean;
   printerStorageKey: string;
   selectedSaleId?: string;
   selectedClientId?: string;
@@ -153,6 +160,17 @@ export function ManagementDrawer({
     items: { id: string; name: string; quantity: number; lineTotal: number }[];
     payments: { method: string; received: number | null; changeGiven: number | null }[];
   }[];
+  expenses: {
+    id: string;
+    amount: number;
+    purpose: string;
+    expenseDate: Date;
+    createdAt: Date;
+    createdByName: string;
+  }[];
+  expensePage: number;
+  expensePageCount: number;
+  expenseTotalCount: number;
   linkedPractices: {
     currentPractice: { name: string; slug: string };
     practices: {
@@ -211,6 +229,10 @@ export function ManagementDrawer({
   const [selectedClientId, setSelectedClientId] = useState<string | null>(initialClientId ?? null);
   const [clientQuery, setClientQuery] = useState("");
   const [newClientOpen, setNewClientOpen] = useState(false);
+  const [expenseModalOpen, setExpenseModalOpen] = useState(false);
+  const [expenseBusy, setExpenseBusy] = useState(false);
+  const [expenseError, setExpenseError] = useState("");
+  const [expenseSaved, setExpenseSaved] = useState("");
   const router = useRouter();
   const filteredPatients = useMemo(() => {
     const query = patientQuery.trim().toLowerCase();
@@ -241,6 +263,7 @@ export function ManagementDrawer({
     sales: "Daily sales",
     practices: "Linked practices",
     clients: "Clients",
+    expenses: "Expenses",
   }[section];
   const selectedSale = dailySales.find((sale) => sale.id === selectedSaleId);
   const selectedClient = clients.find((client) => client.id === selectedClientId);
@@ -335,6 +358,28 @@ export function ManagementDrawer({
     }
   }
 
+  async function saveExpense(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setExpenseError("");
+    setExpenseSaved("");
+    setExpenseBusy(true);
+    try {
+      const result = await recordExpenseAction(new FormData(event.currentTarget));
+      if (!result.ok) {
+        setExpenseError(result.error);
+        return;
+      }
+      setExpenseModalOpen(false);
+      setExpenseSaved("Expense recorded.");
+      router.replace("/pos?panel=expenses");
+      router.refresh();
+    } catch (error) {
+      setExpenseError(error instanceof Error ? error.message : "Could not record the expense.");
+    } finally {
+      setExpenseBusy(false);
+    }
+  }
+
   return (
     <div className="management-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <aside id="management-drawer" className="management-drawer" role="dialog" aria-modal="true" aria-labelledby="management-title">
@@ -367,12 +412,14 @@ export function ManagementDrawer({
         <nav className="management-quicklinks" aria-label="Practice overview">
           <Link href="/pos?panel=sales" onClick={() => onOpen("sales")}>Daily sales</Link>
           <Link href="/pos?panel=clients" onClick={() => onOpen("clients")}>Clients</Link>
+          {canManageExpenses ? <Link href="/pos?panel=expenses" onClick={() => onOpen("expenses")}>Expenses</Link> : null}
           <Link href="/clients-onboarding">Clientelle</Link>
           {canManage ? <Link href="/pos?panel=practices" onClick={() => onOpen("practices")}>Linked practices</Link> : null}
         </nav>
         <div className="management-content">
           {error ? <p className="banner danger">{error}</p> : null}
           {saved ? <p className="banner ok">Saved successfully.</p> : null}
+          {expenseSaved ? <p className="banner ok" role="status">{expenseSaved}</p> : null}
 
           {section === "stock" ? (
             <section>
@@ -413,8 +460,9 @@ export function ManagementDrawer({
                         </div>
                         <div className="grid-2">
                           <label className="field"><span>Quantity received</span><input name="quantity" type="number" min="0.001" step="any" required /></label>
-                          <label className="field"><span>Cost per unit</span><input name="costPrice" type="number" min="0" step="0.01" /></label>
+                          <label className="field"><span>Cost per unit</span><input name="costPrice" type="number" min="0" step="0.01" required /></label>
                         </div>
+                        <label className="field"><span>Selling price per unit</span><input name="sellingPrice" type="number" min="0" step="0.01" required /></label>
                         <label className="field"><span>Supplier</span><select name="supplierId" defaultValue=""><option value="">No supplier</option>{suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></label>
                         <button className="btn btn-primary" type="submit">Receive medicine</button>
                       </form>
@@ -425,8 +473,9 @@ export function ManagementDrawer({
                         <label className="field"><span>Product</span><select name="productId" required defaultValue=""><option value="" disabled>Select product</option>{items.filter((item) => item.itemType === "PRODUCT").map((item) => <option key={item.key} value={item.itemId}>{item.name}</option>)}</select></label>
                         <div className="grid-2">
                           <label className="field"><span>Quantity received</span><input name="quantity" type="number" min="0.001" step="any" required /></label>
-                          <label className="field"><span>Cost per unit</span><input name="costPrice" type="number" min="0" step="0.01" /></label>
+                          <label className="field"><span>Cost per unit</span><input name="costPrice" type="number" min="0" step="0.01" required /></label>
                         </div>
+                        <label className="field"><span>Selling price per unit</span><input name="sellingPrice" type="number" min="0" step="0.01" required /></label>
                         <label className="field"><span>Supplier</span><select name="supplierId" defaultValue=""><option value="">No supplier</option>{suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></label>
                         <button className="btn btn-primary" type="submit">Receive product</button>
                       </form>
@@ -911,6 +960,40 @@ export function ManagementDrawer({
             </section>
           ) : null}
 
+          {section === "expenses" && canManageExpenses ? (
+            <section>
+              <div className="split">
+                <div>
+                  <h3>Expense history <span className="management-empty">({expenseTotalCount})</span></h3>
+                  <p className="management-empty">Expenses recorded for this branch.</p>
+                </div>
+                <button type="button" className="btn btn-primary" onClick={() => {
+                  setExpenseError("");
+                  setExpenseModalOpen(true);
+                }}><Plus size={16} />Record expense</button>
+              </div>
+              <div className="management-list">
+                {expenses.map((expense) => (
+                  <div className="management-row" key={expense.id}>
+                    <span>
+                      <strong>{expense.purpose}</strong>
+                      <small>{formatDate(expense.expenseDate)} · Recorded {formatDateTime(expense.createdAt)} · {expense.createdByName}</small>
+                    </span>
+                    <b>{formatMoney(expense.amount, salesSymbol)}</b>
+                  </div>
+                ))}
+                {!expenses.length ? <p className="management-empty">No expenses recorded yet.</p> : null}
+              </div>
+              {expensePageCount > 1 ? (
+                <nav className="btn-row" aria-label="Expense history pages">
+                  {expensePage > 1 ? <Link className="btn" href={`/pos?panel=expenses&expensePage=${expensePage - 1}`} onClick={() => onOpen("expenses")}>Previous</Link> : null}
+                  <span className="management-empty">Page {expensePage} of {expensePageCount}</span>
+                  {expensePage < expensePageCount ? <Link className="btn" href={`/pos?panel=expenses&expensePage=${expensePage + 1}`} onClick={() => onOpen("expenses")}>Next</Link> : null}
+                </nav>
+              ) : null}
+            </section>
+          ) : null}
+
           {section === "practices" ? (
             <section>
               {linkedPractices ? (
@@ -1020,6 +1103,27 @@ export function ManagementDrawer({
           </form>
         </footer>
       </aside>
+      {expenseModalOpen && canManageExpenses ? (
+        <div className="expense-modal-overlay" onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !expenseBusy) setExpenseModalOpen(false);
+        }}>
+          <section className="pos-admin-dialog" role="dialog" aria-modal="true" aria-labelledby="expense-modal-title">
+            <button type="button" className="pos-admin-close" aria-label="Close expense form" disabled={expenseBusy} onClick={() => setExpenseModalOpen(false)}><X size={20} /></button>
+            <h2 id="expense-modal-title">Record an expense</h2>
+            <p>Keep this separate from sales and receipts.</p>
+            <form onSubmit={saveExpense}>
+              <label htmlFor="expense-amount">Amount ({salesSymbol})</label>
+              <input id="expense-amount" name="amount" type="number" min="0.01" max="9999999999.99" step="0.01" inputMode="decimal" required />
+              <label htmlFor="expense-purpose">What was it for?</label>
+              <input id="expense-purpose" name="purpose" maxLength={250} required />
+              {expenseError ? <p className="pos-admin-error" role="alert">{expenseError}</p> : null}
+              <button type="submit" className="btn btn-primary" disabled={expenseBusy}>
+                <Banknote size={16} />{expenseBusy ? "Saving..." : "Save expense"}
+              </button>
+            </form>
+          </section>
+        </div>
+      ) : null}
     </div>
   );
 }

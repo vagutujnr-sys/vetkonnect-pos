@@ -67,17 +67,18 @@ async function loadLinkedPractices(session: NonNullable<Awaited<ReturnType<typeo
 export default async function PosPage({
   searchParams,
 }: {
-  searchParams: Promise<{ panel?: string; saleId?: string; clientId?: string; error?: string; saved?: string; from?: string; to?: string }>;
+  searchParams: Promise<{ panel?: string; saleId?: string; clientId?: string; error?: string; saved?: string; from?: string; to?: string; expensePage?: string }>;
 }) {
   const session = await getSession();
   if (!session) return null;
   const organizationId = session.organizationId;
   const query = await searchParams;
-  const panels = ["stock", "patients", "users", "settings", "categories", "printers", "sales", "practices", "clients"] as const;
-  const initialPanel = panels.find((panel) => panel === query.panel);
+  const panels = ["stock", "patients", "users", "settings", "categories", "printers", "sales", "practices", "clients", "expenses"] as const;
+  const canManageExpenses = session.role === "ADMIN" || session.role === "SUPER_ADMIN";
+  const initialPanel = panels.find((panel) => panel === query.panel && (panel !== "expenses" || canManageExpenses));
   const salesFrom = startOfDay(dateFromQuery(query.from));
   const salesTo = endOfDay(dateFromQuery(query.to));
-  const [servicesResult, medicinesResult, productsResult, patientsResult, allPatientsResult, methodsResult, settings, movementsResult, ownersResult, clientDetailsResult, staffResult, suppliersResult, categoriesResult, subscriptionResult, salesResult] = await Promise.all([
+  const [servicesResult, medicinesResult, productsResult, patientsResult, allPatientsResult, methodsResult, settings, lotsResult, ownersResult, clientDetailsResult, staffResult, suppliersResult, categoriesResult, subscriptionResult, salesResult] = await Promise.all([
     supabaseAdmin().from("services").select("id,name,print_name,search_tags,price,category,taxable,duration_minutes,notes").eq("organization_id", organizationId).eq("active", true).order("name"),
     supabaseAdmin().from("medications").select("id,name,print_name,search_tags,category,generic_name,manufacturer,formulation,strength,unit,pack_size,cost_price,selling_price,reorder_level,supplier_id,prescription_required,medication_batches(*)").eq("organization_id", organizationId).eq("active", true).order("name"),
     supabaseAdmin().from("products").select("id,sku,barcode,brand,name,print_name,search_tags,category,cost_price,selling_price,reorder_level,supplier_id").eq("organization_id", organizationId).eq("active", true).order("name"),
@@ -85,7 +86,7 @@ export default async function PosPage({
     supabaseAdmin().from("patients").select("id,name,patient_number,species,breed,owner_id,owner:owners(id,full_name)").eq("organization_id", organizationId).eq("status", "ACTIVE").order("name").limit(500),
     supabaseAdmin().from("payment_methods").select("name,sort_order").eq("organization_id", organizationId).or("active.eq.true,name.eq.VKWallet").order("sort_order"),
     getClinicSettings(organizationId),
-    supabaseAdmin().from("stock_movements").select("item_type,item_id,batch_id,quantity").eq("organization_id", organizationId),
+    supabaseAdmin().from("inventory_lots").select("id,branch_id,item_type,item_id,medication_batch_id,received_at,quantity_remaining,unit_cost_price,unit_selling_price,is_opening_balance").eq("organization_id", organizationId),
     supabaseAdmin().from("owners").select("id,full_name,mobile").eq("organization_id", organizationId).order("full_name").limit(500),
     initialPanel === "clients"
       ? supabaseAdmin().from("owners").select("id,alt_mobile,email,address,notes").eq("organization_id", organizationId).limit(500)
@@ -100,11 +101,12 @@ export default async function PosPage({
         .order("created_at", { ascending: false })
       : Promise.resolve({ data: null, error: null }),
   ]);
-  for (const result of [servicesResult, medicinesResult, productsResult, patientsResult, allPatientsResult, methodsResult, movementsResult, ownersResult, clientDetailsResult, staffResult, suppliersResult, categoriesResult, subscriptionResult, salesResult]) {
+  for (const result of [servicesResult, medicinesResult, productsResult, patientsResult, allPatientsResult, methodsResult, lotsResult, ownersResult, clientDetailsResult, staffResult, suppliersResult, categoriesResult, subscriptionResult, salesResult]) {
     throwDatabaseError(result.error);
   }
   const dailySales = fromDatabase<{
     id: string;
+    branchId: string;
     receiptNumber: string;
     folioNumber: string | null;
     total: number;
@@ -163,6 +165,25 @@ export default async function PosPage({
   const staff = fromDatabase<{ id: string; name: string; role: string; active: boolean; branchId: string }[]>(staffResult.data ?? []);
   const branchId = staff.find((user) => user.id === session.id)?.branchId;
   if (!branchId) throw new Error("The current staff member has no assigned practice branch.");
+  const requestedExpensePage = Number.parseInt(query.expensePage ?? "1", 10);
+  const expensePage = Number.isFinite(requestedExpensePage) && requestedExpensePage > 0 ? requestedExpensePage : 1;
+  const expenseResult = initialPanel === "expenses"
+    ? await supabaseAdmin().from("expenses").select("*", { count: "exact" })
+      .eq("organization_id", organizationId).eq("branch_id", branchId)
+      .order("expense_date", { ascending: false }).order("created_at", { ascending: false })
+      .range((expensePage - 1) * 30, expensePage * 30 - 1)
+    : null;
+  if (expenseResult) throwDatabaseError(expenseResult.error);
+  const expenses = fromDatabase<{
+    id: string;
+    amount: number;
+    purpose: string;
+    expenseDate: Date;
+    createdByUserId: string;
+    createdAt: Date;
+  }[]>(expenseResult?.data ?? []);
+  const expenseTotalCount = expenseResult?.count ?? 0;
+  const expensePageCount = Math.max(1, Math.ceil(expenseTotalCount / 30));
   const kennelStayColumns = "id,patient_id,kennel_name,admission_notes,checked_in_by_user_id,checked_in_at,discharge_notes,checked_out_by_user_id,checked_out_at,patient:patients(name,patient_number)";
   const [activeKennelStaysResult, recentKennelStaysResult] = await Promise.all([
     supabaseAdmin().from("kennel_stays").select(kennelStayColumns)
@@ -191,7 +212,18 @@ export default async function PosPage({
     patient: { name: string; patientNumber: string } | null;
   }[]>(kennelStayRows);
   const methods = fromDatabase<{ name: string }[]>(methodsResult.data ?? []);
-  const movements = fromDatabase<{ itemType: string; itemId: string; batchId: string | null; quantity: number }[]>(movementsResult.data ?? []);
+  const inventoryLots = fromDatabase<{
+    id: string;
+    branchId: string;
+    itemType: "MEDICATION" | "PRODUCT";
+    itemId: string;
+    medicationBatchId: string | null;
+    receivedAt: Date;
+    quantityRemaining: number;
+    unitCostPrice: number;
+    unitSellingPrice: number;
+    isOpeningBalance: boolean;
+  }[]>(lotsResult.data ?? []).filter((lot) => lot.branchId === branchId);
   const owners = fromDatabase<{ id: string; fullName: string; mobile: string | null }[]>(ownersResult.data ?? []);
   const clientDetails = fromDatabase<{
     id: string;
@@ -219,11 +251,33 @@ export default async function PosPage({
     currentPeriodEnd: subscriptionResult.data.current_period_end,
   } : null;
   const stockFor = (itemType: string, itemId: string, batchId?: string | null) =>
-    movements.reduce((total, movement) => {
-      if (movement.itemType !== itemType || movement.itemId !== itemId) return total;
-      if (batchId !== undefined && movement.batchId !== batchId) return total;
-      return total + movement.quantity;
+    inventoryLots.reduce((total, lot) => {
+      if (lot.itemType !== itemType || lot.itemId !== itemId) return total;
+      if (batchId !== undefined && lot.medicationBatchId !== batchId) return total;
+      return total + lot.quantityRemaining;
     }, 0);
+  const medicationBatchExpiry = new Map(
+    medicines.flatMap((medicine) => medicine.medicationBatches.map((batch) => [batch.id, batch.expiryDate.getTime()] as const)),
+  );
+  const priceLotsFor = (itemType: "MEDICATION" | "PRODUCT", itemId: string) =>
+    inventoryLots.filter((lot) => lot.itemType === itemType && lot.itemId === itemId && lot.quantityRemaining > 0)
+      .sort((a, b) => {
+        if (itemType === "MEDICATION") {
+          const expiryA = medicationBatchExpiry.get(a.medicationBatchId ?? "") ?? Number.MAX_SAFE_INTEGER;
+          const expiryB = medicationBatchExpiry.get(b.medicationBatchId ?? "") ?? Number.MAX_SAFE_INTEGER;
+          if (expiryA !== expiryB) return expiryA - expiryB;
+        }
+        if (a.isOpeningBalance !== b.isOpeningBalance) return a.isOpeningBalance ? -1 : 1;
+        const receivedDifference = new Date(a.receivedAt).getTime() - new Date(b.receivedAt).getTime();
+        return receivedDifference || a.id.localeCompare(b.id);
+      })
+      .map((lot) => ({
+        id: lot.id,
+        batchId: lot.medicationBatchId,
+        quantity: lot.quantityRemaining,
+        costPrice: lot.unitCostPrice,
+        sellingPrice: lot.unitSellingPrice,
+      }));
   const items = [
     ...services.map((service) => ({
       key: `s-${service.id}`,
@@ -262,6 +316,7 @@ export default async function PosPage({
         medicine.printName, medicine.genericName, medicine.manufacturer, medicine.formulation, medicine.strength, ...medicine.searchTags,
       ].filter(Boolean).join(" "),
       stockOnHand: stockFor("MEDICATION", medicine.id),
+      lots: priceLotsFor("MEDICATION", medicine.id),
       detail: `${categoryLabel(medicine.category)} · ${stockFor("MEDICATION", medicine.id)} ${medicine.unit}`,
       category: medicine.category,
       batches: medicine.medicationBatches.map((batch) => ({
@@ -287,6 +342,7 @@ export default async function PosPage({
       reorderLevel: product.reorderLevel,
       supplierId: product.supplierId,
       stockOnHand: stockFor("PRODUCT", product.id, null),
+      lots: priceLotsFor("PRODUCT", product.id),
       detail: `${categoryLabel(product.category)} · ${stockFor("PRODUCT", product.id, null)} in stock`,
       category: product.category,
       searchText: [product.printName, product.sku, product.barcode, product.brand, ...product.searchTags].filter(Boolean).join(" "),
@@ -299,6 +355,7 @@ export default async function PosPage({
       clinicName={settings?.clinicName ?? "VetKonnect P.O.S"}
       printerStorageKey={getPrinterStorageKey(organizationId, branchId)}
       symbol={settings?.currencySymbol ?? "$"}
+      taxRate={settings?.taxRate ?? 0}
       methods={methods.map((method) => method.name)}
       items={items}
       patients={patients.map((patient) => ({
@@ -318,6 +375,14 @@ export default async function PosPage({
         error: query.error,
         saved: query.saved === "1",
         dailySales,
+        canManageExpenses,
+        expenses: expenses.map((expense) => ({
+          ...expense,
+          createdByName: staff.find((user) => user.id === expense.createdByUserId)?.name ?? "Practice staff",
+        })),
+        expensePage,
+        expensePageCount,
+        expenseTotalCount,
         selectedSaleId: query.saleId,
         linkedPractices,
         selectedClientId: query.clientId,

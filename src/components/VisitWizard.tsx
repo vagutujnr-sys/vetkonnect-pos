@@ -30,6 +30,7 @@ type Medicine = {
 
 export function VisitWizard({
   symbol,
+  taxRate,
   vets,
   methods,
   services,
@@ -38,9 +39,10 @@ export function VisitWizard({
   visit,
 }: {
   symbol: string;
+  taxRate: number;
   vets: { id: string; name: string }[];
   methods: string[];
-  services: { id: string; name: string; category: string; price: number }[];
+  services: { id: string; name: string; category: string; price: number; taxable: boolean }[];
   medicines: Medicine[];
   suggestions: { serviceId: string; medicationId: string }[];
   visit: {
@@ -140,11 +142,22 @@ export function VisitWizard({
     return () => clearTimeout(timer);
   }, [fields, visit.id]);
 
-  const serviceTotal = services
-    .filter((service) => selected.includes(service.id))
-    .reduce((sum, service) => sum + service.price, 0);
+  const selectedServiceLines = selected.map((serviceId) => {
+    const savedLine = visit.services.find((line) => line.serviceId === serviceId);
+    const service = services.find((item) => item.id === serviceId);
+    return {
+      price: savedLine?.price ?? service?.price ?? 0,
+      quantity: savedLine?.quantity ?? 1,
+      taxable: service?.taxable ?? false,
+    };
+  });
+  const serviceTotal = selectedServiceLines.reduce((sum, line) => sum + line.price * line.quantity, 0);
+  const taxableServiceTotal = selectedServiceLines
+    .filter((line) => line.taxable)
+    .reduce((sum, line) => sum + line.price * line.quantity, 0);
   const medTotal = visit.medications.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
-  const total = serviceTotal + medTotal;
+  const tax = Math.round((taxableServiceTotal * taxRate + Number.EPSILON) * 100) / 100;
+  const total = Math.round((serviceTotal + medTotal + tax + Number.EPSILON) * 100) / 100;
   const change = method === "Cash" ? Number(received || 0) - total : 0;
   const suggested = useMemo(
     () => medicines.filter((item) => suggestions.some((link) => selected.includes(link.serviceId) && link.medicationId === item.id)),
@@ -379,6 +392,7 @@ export function VisitWizard({
                   method,
                   received: Number(received),
                   reference,
+                  expectedTotal: total,
                 });
                 if (result && result.ok === false) setError(result.error);
               } catch (error) {

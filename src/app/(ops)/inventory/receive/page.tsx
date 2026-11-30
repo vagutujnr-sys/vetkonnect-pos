@@ -35,7 +35,8 @@ export default async function ReceivePage({ searchParams }: { searchParams: Prom
       <label className="field"><span>Supplier</span>
         <select name="supplierId"><option value="">None</option>{suppliers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
       </label>
-      <label className="field"><span>Cost price</span><input name="costPrice" inputMode="decimal" /></label>
+      <label className="field"><span>Cost price per unit</span><input name="costPrice" type="number" min="0" step="0.01" required /></label>
+      <label className="field"><span>Selling price per unit</span><input name="sellingPrice" type="number" min="0" step="0.01" required /></label>
       <label className="field"><span>Note</span><input name="reason" /></label>
       <button className="btn btn-primary btn-block" type="submit">Receive</button>
     </form>

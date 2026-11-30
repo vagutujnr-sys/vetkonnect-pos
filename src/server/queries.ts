@@ -185,21 +185,50 @@ export async function medicationCatalog() {
 export async function inventoryView(kind: string, status: string) {
   const session = await getSession();
   if (!session) return [];
-  const [medicationResult, productResult, totals] = await Promise.all([
+  const [medicationResult, productResult, lotsResult, totals] = await Promise.all([
     supabaseAdmin().from("medications").select("*,medication_batches(*)")
       .eq("organization_id", session.organizationId).order("name"),
     supabaseAdmin().from("products").select("*").eq("organization_id", session.organizationId).order("name"),
+    supabaseAdmin().from("inventory_lots")
+      .select("item_type,item_id,medication_batch_id,quantity_remaining,unit_cost_price,unit_selling_price")
+      .eq("organization_id", session.organizationId),
     movementTotals(),
   ]);
   throwDatabaseError(medicationResult.error);
   throwDatabaseError(productResult.error);
+  throwDatabaseError(lotsResult.error);
   const medications = fromDatabase<{
     id: string; name: string; category: string; reorderLevel: number; costPrice: number; sellingPrice: number; unit: string;
-    medicationBatches: { id: string; batchNumber: string; expiryDate: Date }[];
+    medicationBatches: { id: string; batchNumber: string; expiryDate: Date; costPrice: number | null }[];
   }[]>(medicationResult.data ?? []);
   const products = fromDatabase<{
     id: string; name: string; category: string; reorderLevel: number; costPrice: number; sellingPrice: number;
   }[]>(productResult.data ?? []);
+  const inventoryLots = fromDatabase<{
+    itemType: "MEDICATION" | "PRODUCT";
+    itemId: string;
+    medicationBatchId: string | null;
+    quantityRemaining: number;
+    unitCostPrice: number;
+    unitSellingPrice: number;
+  }[]>(lotsResult.data ?? []);
+  const averageLotPrice = (
+    itemType: "MEDICATION" | "PRODUCT",
+    itemId: string,
+    batchId: string | null | undefined,
+    field: "unitCostPrice" | "unitSellingPrice",
+    fallback: number,
+  ) => {
+    const lots = inventoryLots.filter((lot) =>
+      lot.itemType === itemType && lot.itemId === itemId
+      && (batchId === undefined || lot.medicationBatchId === batchId)
+      && lot.quantityRemaining > 0,
+    );
+    const quantity = lots.reduce((sum, lot) => sum + lot.quantityRemaining, 0);
+    return quantity > 0
+      ? lots.reduce((sum, lot) => sum + lot.quantityRemaining * lot[field], 0) / quantity
+      : fallback;
+  };
   type Row = {
     key: string;
     kind: "MEDICATION" | "FEED" | "ACCESSORIES";
@@ -239,8 +268,8 @@ export async function inventoryView(kind: string, status: string) {
         expiry: batch?.expiryDate,
         stock,
         reorder: medication.reorderLevel,
-        cost: medication.costPrice,
-        price: medication.sellingPrice,
+        cost: averageLotPrice("MEDICATION", medication.id, batch?.id, "unitCostPrice", batch?.costPrice ?? medication.costPrice),
+        price: averageLotPrice("MEDICATION", medication.id, batch?.id, "unitSellingPrice", medication.sellingPrice),
         unit: medication.unit,
         status: rowStatus,
       });
@@ -260,8 +289,8 @@ export async function inventoryView(kind: string, status: string) {
       itemId: product.id,
       stock,
       reorder: product.reorderLevel,
-      cost: product.costPrice,
-      price: product.sellingPrice,
+      cost: averageLotPrice("PRODUCT", product.id, null, "unitCostPrice", product.costPrice),
+      price: averageLotPrice("PRODUCT", product.id, null, "unitSellingPrice", product.sellingPrice),
       unit: "each",
       status: rowStatus,
     });
