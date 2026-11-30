@@ -13,6 +13,11 @@ function dateFromQuery(value?: string) {
   return Number.isNaN(date.getTime()) ? new Date() : date;
 }
 
+function countFromQuery(value?: string) {
+  const count = Number(value);
+  return Number.isSafeInteger(count) && count >= 0 ? count : 0;
+}
+
 async function loadLinkedPractices(session: NonNullable<Awaited<ReturnType<typeof getSession>>>) {
   const [{ data: ownerData, error: ownerError }, { data: linkedData, error: linkedError }] = await Promise.all([
     billingSupabaseAdmin().from("linked_practices").select("*").eq("owner_user_id", session.id),
@@ -58,8 +63,8 @@ async function loadLinkedPractices(session: NonNullable<Awaited<ReturnType<typeo
   const currentOrganization = organizations.find((item) => item.id === session.organizationId);
   return {
     currentPractice: currentOrganization
-      ? { name: currentOrganization.name, slug: currentOrganization.slug }
-      : { name: "Current practice", slug: session.organizationSlug },
+      ? { id: currentOrganization.id, name: currentOrganization.name, slug: currentOrganization.slug }
+      : { id: session.organizationId, name: "Current practice", slug: session.organizationSlug },
     practices,
   };
 }
@@ -67,7 +72,21 @@ async function loadLinkedPractices(session: NonNullable<Awaited<ReturnType<typeo
 export default async function PosPage({
   searchParams,
 }: {
-  searchParams: Promise<{ panel?: string; saleId?: string; clientId?: string; error?: string; saved?: string; from?: string; to?: string; expensePage?: string }>;
+  searchParams: Promise<{
+    panel?: string;
+    saleId?: string;
+    clientId?: string;
+    error?: string;
+    saved?: string;
+    from?: string;
+    to?: string;
+    expensePage?: string;
+    catalogImport?: string;
+    productsCopied?: string;
+    productsSkipped?: string;
+    medicinesCopied?: string;
+    medicinesSkipped?: string;
+  }>;
 }) {
   const session = await getSession();
   if (!session) return null;
@@ -385,6 +404,9 @@ export default async function PosPage({
         initialPanel,
         error: query.error,
         saved: query.saved === "1",
+        catalogImportSummary: query.catalogImport === "1"
+          ? `Catalog copied: ${countFromQuery(query.productsCopied)} products and ${countFromQuery(query.medicinesCopied)} medicines added; ${countFromQuery(query.productsSkipped)} products and ${countFromQuery(query.medicinesSkipped)} medicines already existed and were skipped. No stock quantities or medicine batches were copied.`
+          : undefined,
         dailySales,
         notifications,
         expenses: expenses.map((expense) => ({

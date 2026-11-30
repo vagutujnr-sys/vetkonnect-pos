@@ -115,6 +115,7 @@ export function PosScreen({
     selectedClientId?: string;
     error?: string;
     saved?: boolean;
+    catalogImportSummary?: string;
     dailySales: {
       id: string;
       receiptNumber: string;
@@ -144,7 +145,7 @@ export function PosScreen({
     expensePageCount: number;
     expenseTotalCount: number;
     linkedPractices: {
-      currentPractice: { name: string; slug: string };
+      currentPractice: { id: string; name: string; slug: string };
       practices: {
         id: string;
         name: string;
@@ -749,6 +750,7 @@ export function PosScreen({
         userName={userName}
         error={management.error}
         saved={management.saved}
+        catalogImportSummary={management.catalogImportSummary}
       />
 
       {expenseSaved ? <p className="banner ok pos-error" role="status">{expenseSaved}</p> : null}

@@ -9,6 +9,7 @@ import {
   addLinkedPracticeAction,
   checkInKennelPatientAction,
   checkOutKennelPatientAction,
+  copyLinkedCatalogAction,
   createOwnerAction,
   deleteProductAction,
   deleteSaleAction,
@@ -140,6 +141,7 @@ export function ManagementDrawer({
   userName,
   error,
   saved,
+  catalogImportSummary,
 }: {
   open: boolean;
   section: Section;
@@ -178,7 +180,7 @@ export function ManagementDrawer({
   expensePageCount: number;
   expenseTotalCount: number;
   linkedPractices: {
-    currentPractice: { name: string; slug: string };
+    currentPractice: { id: string; name: string; slug: string };
     practices: {
       id: string;
       name: string;
@@ -205,6 +207,7 @@ export function ManagementDrawer({
   userName: string;
   error?: string;
   saved?: boolean;
+  catalogImportSummary?: string;
 }) {
   const [patientQuery, setPatientQuery] = useState("");
   const [stockTab, setStockTab] = useState<"receive" | "count" | "catalog">("receive");
@@ -418,6 +421,7 @@ export function ManagementDrawer({
         <div className="management-content">
           {error ? <p className="banner danger">{error}</p> : null}
           {saved ? <p className="banner ok">Saved successfully.</p> : null}
+          {catalogImportSummary ? <p className="banner ok" role="status">{catalogImportSummary}</p> : null}
 
           {section === "stock" ? (
             <section>
@@ -1067,6 +1071,33 @@ export function ManagementDrawer({
                     ))}
                     {!linkedPractices.practices.length ? <p className="management-empty">No linked practices yet.</p> : null}
                   </div>
+                  {linkedPractices.practices.some((practice) => practice.status === "ACTIVE") ? (
+                    <>
+                      <h3>Copy products and medicines</h3>
+                      <p className="management-empty">Copy catalog details, prices, categories, and linked supplier details between active linked practices. Existing product SKUs and matching medicines are skipped. Stock quantities, inventory lots, and medicine batches are not copied; create local medicine batches in Receive Stock before counting them.</p>
+                      <form action={copyLinkedCatalogAction} className="management-form">
+                        <div className="grid-2">
+                          <label className="field">
+                            <span>Copy from</span>
+                            <select name="sourceOrganizationId" defaultValue={linkedPractices.currentPractice.id} required>
+                              {[linkedPractices.currentPractice, ...linkedPractices.practices.filter((practice) => practice.status === "ACTIVE")].map((practice) => (
+                                <option key={practice.id} value={practice.id}>{practice.name}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="field">
+                            <span>Copy into</span>
+                            <select name="targetOrganizationId" defaultValue={linkedPractices.practices.find((practice) => practice.status === "ACTIVE")?.id} required>
+                              {[linkedPractices.currentPractice, ...linkedPractices.practices.filter((practice) => practice.status === "ACTIVE")].map((practice) => (
+                                <option key={practice.id} value={practice.id}>{practice.name}</option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+                        <button className="btn btn-primary" type="submit">Copy catalog items</button>
+                      </form>
+                    </>
+                  ) : null}
                   <h3>Add another practice</h3>
                   <p className="management-empty">The new practice will use the same Super Admin account and have its own subscription.</p>
                   <form action={addLinkedPracticeAction}>

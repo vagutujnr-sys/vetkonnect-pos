@@ -572,6 +572,56 @@ export async function addLinkedPracticeAction(formData: FormData) {
   }
 }
 
+export async function copyLinkedCatalogAction(formData: FormData) {
+  const user = await actor();
+  if (user.role !== "SUPER_ADMIN") throw new Error("Super Admin access required.");
+  const sourceOrganizationId = text(formData, "sourceOrganizationId");
+  const targetOrganizationId = text(formData, "targetOrganizationId");
+  if (!sourceOrganizationId || !targetOrganizationId || sourceOrganizationId === targetOrganizationId) {
+    redirectToPos("practices", "Choose two different practices.");
+  }
+
+  try {
+    const { data, error } = await supabaseAdmin().rpc("copy_linked_catalog", {
+      p_actor_user_id: user.id,
+      p_actor_organization_id: user.organizationId,
+      p_source_organization_id: sourceOrganizationId,
+      p_target_organization_id: targetOrganizationId,
+    });
+    throwDatabaseError(error);
+    const result = fromDatabase<{
+      productsCopied: number;
+      productsSkipped: number;
+      medicinesCopied: number;
+      medicinesSkipped: number;
+      suppliersAdded: number;
+      categoriesAdded: number;
+    }>(data);
+    await writeAudit({
+      organizationId: user.organizationId,
+      branchId: user.branchId,
+      userId: user.id,
+      action: "IMPORT_LINKED_CATALOG",
+      entity: "PracticeCatalog",
+      entityId: targetOrganizationId,
+      details: { sourceOrganizationId, ...result },
+    });
+    revalidatePath("/pos");
+    const query = new URLSearchParams({
+      panel: "practices",
+      catalogImport: "1",
+      productsCopied: String(result.productsCopied),
+      productsSkipped: String(result.productsSkipped),
+      medicinesCopied: String(result.medicinesCopied),
+      medicinesSkipped: String(result.medicinesSkipped),
+    });
+    redirect(`/pos?${query.toString()}`);
+  } catch (error) {
+    bubble(error);
+    redirectToPos("practices", error instanceof Error ? error.message : "Could not copy the catalog.");
+  }
+}
+
 export async function switchLinkedPracticeAction(formData: FormData) {
   const session = await getSession();
   if (!session || session.role !== "SUPER_ADMIN") throw new Error("Super Admin access required.");

@@ -53,6 +53,15 @@ export type Database = {
     Tables: Tables;
     Views: Record<string, never>;
     Functions: {
+      copy_linked_catalog: {
+        Args: {
+          p_actor_user_id: string;
+          p_actor_organization_id: string;
+          p_source_organization_id: string;
+          p_target_organization_id: string;
+        };
+        Returns: Record<string, unknown>;
+      };
       next_sequence: {
         Args: { p_organization_id: string; p_key: string };
         Returns: number;
