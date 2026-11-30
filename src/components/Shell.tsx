@@ -75,7 +75,7 @@ export function Shell({
         </header> : null}
         <main className="main">
           {!isPos && notices[0] ? (
-            <Link className="notice-bar" href={`/notifications/${notices[0].id}`}>
+            <Link className="notice-bar" href="/pos?panel=notifications">
               <strong>{notices.length > 1 ? `${notices.length} new notices` : notices[0].title}</strong>
               <span>{notices[0].body}</span>
             </Link>

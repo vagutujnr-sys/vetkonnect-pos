@@ -692,17 +692,35 @@ export async function unlockWithPin(pin: string) {
 export async function openNotification(id: string) {
   const user = await actor();
   const { data, error } = await supabaseAdmin().from("notifications")
-    .select("id,href,read_at").eq("id", id).eq("user_id", user.id).maybeSingle();
+    .select("id,read_at").eq("id", id).eq("organization_id", user.organizationId).eq("user_id", user.id).maybeSingle();
   throwDatabaseError(error);
-  const note = data ? fromDatabase<{ id: string; href: string | null; readAt: Date | null }>(data) : null;
+  const note = data ? fromDatabase<{ id: string; readAt: Date | null }>(data) : null;
   if (!note) redirect("/home");
   if (!note.readAt) {
     const { error: updateError } = await supabaseAdmin().from("notifications")
       .update({ read_at: new Date().toISOString() }).eq("id", note.id).eq("user_id", user.id);
     throwDatabaseError(updateError);
   }
-  revalidatePath("/", "layout");
-  redirect(note.href || "/home");
+  revalidatePath("/pos");
+  redirect("/pos?panel=notifications");
+}
+
+export async function markNotificationReadAction(notificationId: string) {
+  const user = await actor();
+  try {
+    if (!notificationId.trim()) throw new Error("Select a notification.");
+    const { data, error } = await supabaseAdmin().from("notifications")
+      .update({ read_at: new Date().toISOString() })
+      .eq("id", notificationId).eq("organization_id", user.organizationId).eq("user_id", user.id)
+      .select("id").maybeSingle();
+    throwDatabaseError(error);
+    if (!data) throw new Error("Notification not found.");
+    revalidatePath("/pos");
+    return { ok: true as const };
+  } catch (error) {
+    bubble(error);
+    return { ok: false as const, error: error instanceof Error ? error.message : "Could not update notification." };
+  }
 }
 
 export async function signOut() {

@@ -24,7 +24,7 @@ export default async function MorePage() {
         {links.map(([href, label]) => (
           <Link key={href} href={href}><span className="row-title">{label}</span></Link>
         ))}
-        <Link href="/notifications"><span className="row-title">{session?.role === "VET" ? "Client notices" : "Notices"}</span></Link>
+        <Link href="/pos?panel=notifications"><span className="row-title">{session?.role === "VET" ? "Client notices" : "Notices"}</span></Link>
         {session?.role === "SUPER_ADMIN" ? <Link href="/admin"><span className="row-title">Admin console</span></Link> : null}
       </div>
       <h2>This server</h2>

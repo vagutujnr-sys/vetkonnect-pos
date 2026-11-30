@@ -110,7 +110,7 @@ export function PosScreen({
   categories: PosCategory[];
   subscription: Subscription;
   management: {
-    initialPanel?: "stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales" | "practices" | "clients" | "expenses";
+    initialPanel?: "stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales" | "practices" | "clients" | "expenses" | "notifications";
     selectedSaleId?: string;
     selectedClientId?: string;
     error?: string;
@@ -124,6 +124,13 @@ export function PosScreen({
       status: string;
       items: { id: string; name: string; quantity: number; lineTotal: number }[];
       payments: { method: string; received: number | null; changeGiven: number | null }[];
+    }[];
+    notifications: {
+      id: string;
+      title: string;
+      body: string;
+      createdAt: Date;
+      readAt: Date | null;
     }[];
     expenses: {
       id: string;
@@ -213,7 +220,7 @@ export function PosScreen({
   const [error, setError] = useState("");
   const [customName, setCustomName] = useState("Consultation");
   const [customFee, setCustomFee] = useState("");
-  const [drawerSection, setDrawerSection] = useState<"stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales" | "practices" | "clients" | "expenses">(management.initialPanel ?? "stock");
+  const [drawerSection, setDrawerSection] = useState<"stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales" | "practices" | "clients" | "expenses" | "notifications">(management.initialPanel ?? "stock");
   const [drawerOpen, setDrawerOpen] = useState(Boolean(management.initialPanel));
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
   const [expenseBusy, setExpenseBusy] = useState(false);
@@ -692,7 +699,11 @@ export function PosScreen({
             setExpenseSaved("");
             setExpenseModalOpen(true);
           }}><Banknote size={21} /></button>
-          <Link href="/notifications" className="pos-icon" title="Notifications" aria-label="Notifications"><Bell size={21} /></Link>
+          <button type="button" className="pos-icon" title="Notifications" aria-label="Notifications" aria-controls="management-drawer" aria-expanded={drawerOpen && drawerSection === "notifications"} onClick={() => {
+            setDrawerSection("notifications");
+            setDrawerOpen(true);
+            router.push("/pos?panel=notifications");
+          }}><Bell size={21} /></button>
           <button
             type="button"
             className="pos-avatar"
@@ -711,6 +722,7 @@ export function PosScreen({
         section={drawerSection}
         printerStorageKey={printerStorageKey}
         dailySales={management.dailySales}
+        notifications={management.notifications}
         expenses={management.expenses}
         expensePage={management.expensePage}
         expensePageCount={management.expensePageCount}

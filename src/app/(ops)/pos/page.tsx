@@ -73,11 +73,11 @@ export default async function PosPage({
   if (!session) return null;
   const organizationId = session.organizationId;
   const query = await searchParams;
-  const panels = ["stock", "patients", "users", "settings", "categories", "printers", "sales", "practices", "clients", "expenses"] as const;
+  const panels = ["stock", "patients", "users", "settings", "categories", "printers", "sales", "practices", "clients", "expenses", "notifications"] as const;
   const initialPanel = panels.find((panel) => panel === query.panel);
   const salesFrom = startOfDay(dateFromQuery(query.from));
   const salesTo = endOfDay(dateFromQuery(query.to));
-  const [servicesResult, medicinesResult, productsResult, patientsResult, allPatientsResult, methodsResult, settings, lotsResult, ownersResult, clientDetailsResult, staffResult, suppliersResult, categoriesResult, subscriptionResult, salesResult] = await Promise.all([
+  const [servicesResult, medicinesResult, productsResult, patientsResult, allPatientsResult, methodsResult, settings, lotsResult, ownersResult, clientDetailsResult, staffResult, suppliersResult, categoriesResult, subscriptionResult, salesResult, notificationsResult] = await Promise.all([
     supabaseAdmin().from("services").select("id,name,print_name,search_tags,price,category,taxable,duration_minutes,notes").eq("organization_id", organizationId).eq("active", true).order("name"),
     supabaseAdmin().from("medications").select("id,name,print_name,search_tags,category,generic_name,manufacturer,formulation,strength,unit,pack_size,cost_price,selling_price,reorder_level,supplier_id,prescription_required,medication_batches(*)").eq("organization_id", organizationId).eq("active", true).order("name"),
     supabaseAdmin().from("products").select("id,sku,barcode,brand,name,print_name,search_tags,category,cost_price,selling_price,reorder_level,supplier_id").eq("organization_id", organizationId).eq("active", true).order("name"),
@@ -99,8 +99,13 @@ export default async function PosPage({
         .eq("organization_id", organizationId).gte("created_at", salesFrom.toISOString()).lte("created_at", salesTo.toISOString())
         .order("created_at", { ascending: false })
       : Promise.resolve({ data: null, error: null }),
+    initialPanel === "notifications"
+      ? supabaseAdmin().from("notifications").select("id,title,body,created_at,read_at")
+        .eq("organization_id", organizationId).eq("user_id", session.id)
+        .order("created_at", { ascending: false }).limit(40)
+      : Promise.resolve({ data: null, error: null }),
   ]);
-  for (const result of [servicesResult, medicinesResult, productsResult, patientsResult, allPatientsResult, methodsResult, lotsResult, ownersResult, clientDetailsResult, staffResult, suppliersResult, categoriesResult, subscriptionResult, salesResult]) {
+  for (const result of [servicesResult, medicinesResult, productsResult, patientsResult, allPatientsResult, methodsResult, lotsResult, ownersResult, clientDetailsResult, staffResult, suppliersResult, categoriesResult, subscriptionResult, salesResult, notificationsResult]) {
     throwDatabaseError(result.error);
   }
   const dailySales = fromDatabase<{
@@ -114,6 +119,13 @@ export default async function PosPage({
     items: { id: string; name: string; quantity: number; lineTotal: number }[];
     payments: { method: string; received: number | null; changeGiven: number | null }[];
   }[]>(salesResult.data ?? []);
+  const notifications = fromDatabase<{
+    id: string;
+    title: string;
+    body: string;
+    createdAt: Date;
+    readAt: Date | null;
+  }[]>(notificationsResult.data ?? []);
   const linkedPractices = initialPanel === "practices" && session.role === "SUPER_ADMIN"
     ? await loadLinkedPractices(session)
     : null;
@@ -374,6 +386,7 @@ export default async function PosPage({
         error: query.error,
         saved: query.saved === "1",
         dailySales,
+        notifications,
         expenses: expenses.map((expense) => ({
           ...expense,
           createdByName: staff.find((user) => user.id === expense.createdByUserId)?.name ?? "Practice staff",

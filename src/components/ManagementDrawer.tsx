@@ -12,6 +12,7 @@ import {
   createOwnerAction,
   deleteProductAction,
   deleteSaleAction,
+  markNotificationReadAction,
   removeInventoryCategoryAction,
   saveSaleDateAction,
   saveSaleFolioAction,
@@ -105,7 +106,7 @@ type Settings = {
   receiptFooter: string | null;
   whatsappReceiptsEnabled: boolean;
 };
-type Section = "stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales" | "practices" | "clients" | "expenses";
+type Section = "stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales" | "practices" | "clients" | "expenses" | "notifications";
 
 export function ManagementDrawer({
   open,
@@ -115,6 +116,7 @@ export function ManagementDrawer({
   canManage,
   printerStorageKey,
   dailySales,
+  notifications,
   expenses,
   expensePage,
   expensePageCount,
@@ -156,6 +158,13 @@ export function ManagementDrawer({
     status: string;
     items: { id: string; name: string; quantity: number; lineTotal: number }[];
     payments: { method: string; received: number | null; changeGiven: number | null }[];
+  }[];
+  notifications: {
+    id: string;
+    title: string;
+    body: string;
+    createdAt: Date;
+    readAt: Date | null;
   }[];
   expenses: {
     id: string;
@@ -226,7 +235,25 @@ export function ManagementDrawer({
   const [selectedClientId, setSelectedClientId] = useState<string | null>(initialClientId ?? null);
   const [clientQuery, setClientQuery] = useState("");
   const [newClientOpen, setNewClientOpen] = useState(false);
+  const [notificationBusyId, setNotificationBusyId] = useState<string | null>(null);
+  const [notificationError, setNotificationError] = useState("");
   const router = useRouter();
+  async function markNotificationRead(notificationId: string) {
+    setNotificationError("");
+    setNotificationBusyId(notificationId);
+    try {
+      const result = await markNotificationReadAction(notificationId);
+      if (!result.ok) {
+        setNotificationError(result.error);
+        return;
+      }
+      router.refresh();
+    } catch (error) {
+      setNotificationError(error instanceof Error ? error.message : "Could not update notification.");
+    } finally {
+      setNotificationBusyId(null);
+    }
+  }
   const filteredPatients = useMemo(() => {
     const query = patientQuery.trim().toLowerCase();
     return query ? patients.filter((patient) => `${patient.name} ${patient.label}`.toLowerCase().includes(query)) : patients;
@@ -257,6 +284,7 @@ export function ManagementDrawer({
     practices: "Linked practices",
     clients: "Clients",
     expenses: "Expenses",
+    notifications: "Notifications",
   }[section];
   const selectedSale = dailySales.find((sale) => sale.id === selectedSaleId);
   const selectedClient = clients.find((client) => client.id === selectedClientId);
@@ -981,6 +1009,36 @@ export function ManagementDrawer({
                   {expensePage < expensePageCount ? <Link className="btn" href={`/pos?panel=expenses&expensePage=${expensePage + 1}`} onClick={() => onOpen("expenses")}>Next</Link> : null}
                 </nav>
               ) : null}
+            </section>
+          ) : null}
+
+          {section === "notifications" ? (
+            <section>
+              <h3>Recent notifications</h3>
+              <p className="management-empty">Read notices here without leaving the POS screen.</p>
+              {notificationError ? <p className="banner danger" role="alert">{notificationError}</p> : null}
+              <div className="management-list">
+                {notifications.map((notification) => (
+                  <div className="management-row" key={notification.id}>
+                    <span>
+                      <strong>{notification.title}{notification.readAt ? "" : " · New"}</strong>
+                      <small>{notification.body}</small>
+                      <small>{formatDateTime(notification.createdAt)}</small>
+                    </span>
+                    {!notification.readAt ? (
+                      <button
+                        type="button"
+                        className="management-edit-button"
+                        disabled={notificationBusyId === notification.id}
+                        onClick={() => void markNotificationRead(notification.id)}
+                      >
+                        {notificationBusyId === notification.id ? "Saving…" : "Mark read"}
+                      </button>
+                    ) : <span className="management-empty">Read</span>}
+                  </div>
+                ))}
+                {!notifications.length ? <p className="management-empty">No notifications yet.</p> : null}
+              </div>
             </section>
           ) : null}
 
