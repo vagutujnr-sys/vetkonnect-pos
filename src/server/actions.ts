@@ -1327,9 +1327,6 @@ export async function recordExpenseAction(formData: FormData) {
   const amount = num(formData, "amount");
   const purpose = text(formData, "purpose");
   try {
-    if (user.role !== "ADMIN" && user.role !== "SUPER_ADMIN") {
-      throw new Error("Only a practice administrator can record expenses.");
-    }
     if (amount == null || amount < 0.01 || amount > 9999999999.99) {
       throw new Error("Enter an expense amount between 0.01 and 9,999,999,999.99.");
     }

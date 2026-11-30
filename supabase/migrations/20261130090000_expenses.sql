@@ -1,4 +1,4 @@
-CREATE TABLE expenses (
+CREATE TABLE IF NOT EXISTS expenses (
   id TEXT PRIMARY KEY,
   organization_id TEXT NOT NULL,
   branch_id TEXT NOT NULL,
@@ -9,7 +9,7 @@ CREATE TABLE expenses (
   created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX expenses_branch_date_idx
+CREATE INDEX IF NOT EXISTS expenses_branch_date_idx
   ON expenses (organization_id, branch_id, expense_date DESC, created_at DESC);
 
 ALTER TABLE expenses ENABLE ROW LEVEL SECURITY;
@@ -37,9 +37,8 @@ BEGIN
       AND organization_id = p_organization_id
       AND branch_id = p_branch_id
       AND active = true
-      AND role IN ('ADMIN', 'SUPER_ADMIN')
   ) THEN
-    RAISE EXCEPTION 'Only an active practice administrator can record expenses.';
+    RAISE EXCEPTION 'Only active practice staff can record expenses.';
   END IF;
   IF p_amount IS NULL OR p_amount < 0.01 OR p_amount > 9999999999.99
     OR p_amount::text IN ('Infinity', '-Infinity', 'NaN') THEN

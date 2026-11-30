@@ -52,6 +52,9 @@ export async function saveUser(
   const name = input.name.trim();
   if (name.length < 2) throw new Error("Enter the staff member's name.");
   if (!["ADMIN", "VET", "SUPER_ADMIN"].includes(input.role)) throw new Error("Choose a role.");
+  if (input.userId === actor.id && input.role !== "SUPER_ADMIN") {
+    throw new Error("You cannot remove your own Super Admin access.");
+  }
   const client = supabaseAdmin();
   const { data: rawUserRows, error: usersError } = await client.from("users")
     .select("id,pin_hash").eq("organization_id", actor.organizationId);

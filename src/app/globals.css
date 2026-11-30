@@ -669,6 +669,10 @@ button.management-row:hover { background: #f6faf5; }
 .management-row:last-child { border-bottom: 0; }
 a.management-row:hover { background: #f6faf5; }
 .management-row > span { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
+.staff-user-row { align-items: flex-start; flex-wrap: wrap; }
+.staff-access-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; }
+.staff-access-form select { min-width: 0; min-height: 42px; padding: 6px 8px; }
+.staff-access-form .btn { min-height: 42px; padding: 0 10px; white-space: nowrap; }
 .management-row strong { overflow: hidden; font-size: 0.86rem; text-overflow: ellipsis; white-space: nowrap; }
 .management-row small { color: var(--muted); font-size: 0.74rem; }
 .management-row > b { flex: none; color: var(--brand-dark); font-size: 0.83rem; }

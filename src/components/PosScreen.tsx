@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 import { Banknote, Bell, Boxes, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, FileText, Grid2X2, Package, PawPrint, Pill, Search, Stethoscope, UserRound, X } from "lucide-react";
 import { formatMoney } from "@/lib/money";
 import { toDateInput } from "@/lib/dates";
-import { checkoutAction, savePatientPosNoteAction } from "@/server/actions";
+import { checkoutAction, recordExpenseAction, savePatientPosNoteAction } from "@/server/actions";
 import { PrinterService } from "@/lib/print/printer-service";
 import { getConnectedPrinterTransport } from "@/lib/print/printer-session";
 import { loadPrinterConfig } from "@/lib/print/printer-types";
@@ -124,7 +125,6 @@ export function PosScreen({
       items: { id: string; name: string; quantity: number; lineTotal: number }[];
       payments: { method: string; received: number | null; changeGiven: number | null }[];
     }[];
-    canManageExpenses: boolean;
     expenses: {
       id: string;
       amount: number;
@@ -176,7 +176,7 @@ export function PosScreen({
       checkedOutByName: string | null;
     }[];
     canStockTake: boolean;
-    staff: { id: string; name: string; role: string; active: boolean }[];
+    staff: { id: string; name: string; role: string; active: boolean; registrationNumber: string | null }[];
     suppliers: { id: string; name: string }[];
     settings: {
       clinicName: string;
@@ -215,6 +215,10 @@ export function PosScreen({
   const [customFee, setCustomFee] = useState("");
   const [drawerSection, setDrawerSection] = useState<"stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales" | "practices" | "clients" | "expenses">(management.initialPanel ?? "stock");
   const [drawerOpen, setDrawerOpen] = useState(Boolean(management.initialPanel));
+  const [expenseModalOpen, setExpenseModalOpen] = useState(false);
+  const [expenseBusy, setExpenseBusy] = useState(false);
+  const [expenseError, setExpenseError] = useState("");
+  const [expenseSaved, setExpenseSaved] = useState("");
   const [online, setOnline] = useState(true);
   const [saleError, setSaleError] = useState("");
   const [saleMessage, setSaleMessage] = useState("");
@@ -222,6 +226,7 @@ export function PosScreen({
   const [saleRecordLink, setSaleRecordLink] = useState("");
   const [receiptLink, setReceiptLink] = useState("");
   const [savingSale, setSavingSale] = useState(false);
+  const router = useRouter();
 
   useEffect(() => {
     setDrawerSection(management.initialPanel ?? "stock");
@@ -233,6 +238,12 @@ export function PosScreen({
     const timer = window.setTimeout(() => setSaleToast(null), 6500);
     return () => window.clearTimeout(timer);
   }, [saleToast]);
+
+  useEffect(() => {
+    if (!expenseSaved) return;
+    const timer = window.setTimeout(() => setExpenseSaved(""), 5000);
+    return () => window.clearTimeout(timer);
+  }, [expenseSaved]);
 
   useEffect(() => {
     async function handlePrinterMessage(event: MessageEvent) {
@@ -302,18 +313,19 @@ export function PosScreen({
   }, []);
 
   useEffect(() => {
-    if (!drawerOpen && !cartDrawerOpen && !customOpen && !patientNotesOpen) return;
+    if (!drawerOpen && !cartDrawerOpen && !customOpen && !patientNotesOpen && !expenseModalOpen) return;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setDrawerOpen(false);
         setCartDrawerOpen(false);
         setCustomOpen(false);
         setPatientNotesOpen(false);
+        if (!expenseBusy) setExpenseModalOpen(false);
       }
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [cartDrawerOpen, customOpen, drawerOpen, patientNotesOpen]);
+  }, [cartDrawerOpen, customOpen, drawerOpen, expenseBusy, expenseModalOpen, patientNotesOpen]);
 
   useEffect(() => {
     if (category !== "ALL" && category !== "SERVICES" && !categories.some((item) => item.value === category)) {
@@ -627,6 +639,27 @@ export function PosScreen({
     }
   }
 
+  async function saveExpense(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setExpenseError("");
+    setExpenseSaved("");
+    setExpenseBusy(true);
+    try {
+      const result = await recordExpenseAction(new FormData(event.currentTarget));
+      if (!result.ok) {
+        setExpenseError(result.error);
+        return;
+      }
+      setExpenseModalOpen(false);
+      setExpenseSaved("Expense recorded.");
+      router.refresh();
+    } catch (saveError) {
+      setExpenseError(saveError instanceof Error ? saveError.message : "Could not record the expense.");
+    } finally {
+      setExpenseBusy(false);
+    }
+  }
+
   const cartCount = cart.reduce((count, line) => count + line.quantity, 0);
   return (
     <div className="pos-screen">
@@ -655,6 +688,11 @@ export function PosScreen({
         </Link>
         <div className="pos-toolbar-actions">
           <Link href="/notifications" className="pos-icon" title="Notifications" aria-label="Notifications"><Bell size={21} /></Link>
+          <button type="button" className="pos-icon" title="Record an expense" aria-label="Record an expense" onClick={() => {
+            setExpenseError("");
+            setExpenseSaved("");
+            setExpenseModalOpen(true);
+          }}><Banknote size={21} /></button>
           <button
             type="button"
             className="pos-avatar"
@@ -673,7 +711,6 @@ export function PosScreen({
         section={drawerSection}
         printerStorageKey={printerStorageKey}
         dailySales={management.dailySales}
-        canManageExpenses={management.canManageExpenses}
         expenses={management.expenses}
         expensePage={management.expensePage}
         expensePageCount={management.expensePageCount}
@@ -701,6 +738,29 @@ export function PosScreen({
         error={management.error}
         saved={management.saved}
       />
+
+      {expenseSaved ? <p className="banner ok pos-error" role="status">{expenseSaved}</p> : null}
+      {expenseModalOpen ? (
+        <div className="expense-modal-overlay" onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !expenseBusy) setExpenseModalOpen(false);
+        }}>
+          <section className="pos-admin-dialog" role="dialog" aria-modal="true" aria-labelledby="expense-modal-title">
+            <button type="button" className="pos-admin-close" aria-label="Close expense form" disabled={expenseBusy} onClick={() => setExpenseModalOpen(false)}><X size={20} /></button>
+            <h2 id="expense-modal-title">Record an expense</h2>
+            <p>Keep this separate from sales and receipts.</p>
+            <form onSubmit={saveExpense}>
+              <label htmlFor="expense-amount">Amount ({symbol})</label>
+              <input id="expense-amount" name="amount" type="number" min="0.01" max="9999999999.99" step="0.01" inputMode="decimal" required />
+              <label htmlFor="expense-purpose">What was it for?</label>
+              <input id="expense-purpose" name="purpose" maxLength={250} required />
+              {expenseError ? <p className="pos-admin-error" role="alert">{expenseError}</p> : null}
+              <button type="submit" className="btn btn-primary" disabled={expenseBusy}>
+                <Banknote size={16} />{expenseBusy ? "Saving..." : "Save expense"}
+              </button>
+            </form>
+          </section>
+        </div>
+      ) : null}
 
       <nav className="pos-categories" aria-label="Product categories">
         <div className="pos-category-tabs">

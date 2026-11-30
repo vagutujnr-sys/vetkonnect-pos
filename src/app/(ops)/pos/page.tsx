@@ -74,8 +74,7 @@ export default async function PosPage({
   const organizationId = session.organizationId;
   const query = await searchParams;
   const panels = ["stock", "patients", "users", "settings", "categories", "printers", "sales", "practices", "clients", "expenses"] as const;
-  const canManageExpenses = session.role === "ADMIN" || session.role === "SUPER_ADMIN";
-  const initialPanel = panels.find((panel) => panel === query.panel && (panel !== "expenses" || canManageExpenses));
+  const initialPanel = panels.find((panel) => panel === query.panel);
   const salesFrom = startOfDay(dateFromQuery(query.from));
   const salesTo = endOfDay(dateFromQuery(query.to));
   const [servicesResult, medicinesResult, productsResult, patientsResult, allPatientsResult, methodsResult, settings, lotsResult, ownersResult, clientDetailsResult, staffResult, suppliersResult, categoriesResult, subscriptionResult, salesResult] = await Promise.all([
@@ -91,7 +90,7 @@ export default async function PosPage({
     initialPanel === "clients"
       ? supabaseAdmin().from("owners").select("id,alt_mobile,email,address,notes").eq("organization_id", organizationId).limit(500)
       : Promise.resolve({ data: null, error: null }),
-    supabaseAdmin().from("users").select("id,name,role,active,branch_id").eq("organization_id", organizationId).order("name"),
+    supabaseAdmin().from("users").select("id,name,role,active,branch_id,registration_number").eq("organization_id", organizationId).order("name"),
     supabaseAdmin().from("suppliers").select("id,name").eq("organization_id", organizationId).order("name"),
     supabaseAdmin().from("inventory_categories").select("id,name").eq("organization_id", organizationId).order("name"),
     billingSupabaseAdmin().from("subscriptions").select("status,current_period_end").eq("organization_id", organizationId).maybeSingle(),
@@ -162,7 +161,7 @@ export default async function PosPage({
     ownerId: string | null;
     owner: { id: string; fullName: string } | null;
   }[]>(allPatientsResult.data ?? []);
-  const staff = fromDatabase<{ id: string; name: string; role: string; active: boolean; branchId: string }[]>(staffResult.data ?? []);
+  const staff = fromDatabase<{ id: string; name: string; role: string; active: boolean; branchId: string; registrationNumber: string | null }[]>(staffResult.data ?? []);
   const branchId = staff.find((user) => user.id === session.id)?.branchId;
   if (!branchId) throw new Error("The current staff member has no assigned practice branch.");
   const requestedExpensePage = Number.parseInt(query.expensePage ?? "1", 10);
@@ -375,7 +374,6 @@ export default async function PosPage({
         error: query.error,
         saved: query.saved === "1",
         dailySales,
-        canManageExpenses,
         expenses: expenses.map((expense) => ({
           ...expense,
           createdByName: staff.find((user) => user.id === expense.createdByUserId)?.name ?? "Practice staff",

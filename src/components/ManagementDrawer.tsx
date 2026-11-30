@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Banknote, Boxes, PawPrint, Plus, Printer, Settings, Tags, Trash2, UsersRound, X } from "lucide-react";
+import { ArrowLeft, Boxes, PawPrint, Plus, Printer, Settings, Tags, Trash2, UsersRound, X } from "lucide-react";
 import {
   addInventoryCategoryAction,
   addLinkedPracticeAction,
@@ -13,7 +13,6 @@ import {
   deleteProductAction,
   deleteSaleAction,
   removeInventoryCategoryAction,
-  recordExpenseAction,
   saveSaleDateAction,
   saveSaleFolioAction,
   signOut,
@@ -90,7 +89,7 @@ type ClientRecord = {
   notes: string | null;
   patients: { id: string; name: string; patientNumber: string; species: string; breed: string | null }[];
 };
-type Staff = { id: string; name: string; role: string; active: boolean };
+type Staff = { id: string; name: string; role: string; active: boolean; registrationNumber: string | null };
 type Supplier = { id: string; name: string };
 type Category = { value: string; label: string };
 type Subscription = { status: string; currentPeriodEnd: string | null } | null;
@@ -114,7 +113,6 @@ export function ManagementDrawer({
   onClose,
   onOpen,
   canManage,
-  canManageExpenses,
   printerStorageKey,
   dailySales,
   expenses,
@@ -146,7 +144,6 @@ export function ManagementDrawer({
   onClose: () => void;
   onOpen: (section: Section) => void;
   canManage: boolean;
-  canManageExpenses: boolean;
   printerStorageKey: string;
   selectedSaleId?: string;
   selectedClientId?: string;
@@ -229,10 +226,6 @@ export function ManagementDrawer({
   const [selectedClientId, setSelectedClientId] = useState<string | null>(initialClientId ?? null);
   const [clientQuery, setClientQuery] = useState("");
   const [newClientOpen, setNewClientOpen] = useState(false);
-  const [expenseModalOpen, setExpenseModalOpen] = useState(false);
-  const [expenseBusy, setExpenseBusy] = useState(false);
-  const [expenseError, setExpenseError] = useState("");
-  const [expenseSaved, setExpenseSaved] = useState("");
   const router = useRouter();
   const filteredPatients = useMemo(() => {
     const query = patientQuery.trim().toLowerCase();
@@ -358,28 +351,6 @@ export function ManagementDrawer({
     }
   }
 
-  async function saveExpense(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setExpenseError("");
-    setExpenseSaved("");
-    setExpenseBusy(true);
-    try {
-      const result = await recordExpenseAction(new FormData(event.currentTarget));
-      if (!result.ok) {
-        setExpenseError(result.error);
-        return;
-      }
-      setExpenseModalOpen(false);
-      setExpenseSaved("Expense recorded.");
-      router.replace("/pos?panel=expenses");
-      router.refresh();
-    } catch (error) {
-      setExpenseError(error instanceof Error ? error.message : "Could not record the expense.");
-    } finally {
-      setExpenseBusy(false);
-    }
-  }
-
   return (
     <div className="management-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <aside id="management-drawer" className="management-drawer" role="dialog" aria-modal="true" aria-labelledby="management-title">
@@ -412,14 +383,13 @@ export function ManagementDrawer({
         <nav className="management-quicklinks" aria-label="Practice overview">
           <Link href="/pos?panel=sales" onClick={() => onOpen("sales")}>Daily sales</Link>
           <Link href="/pos?panel=clients" onClick={() => onOpen("clients")}>Clients</Link>
-          {canManageExpenses ? <Link href="/pos?panel=expenses" onClick={() => onOpen("expenses")}>Expenses</Link> : null}
+          <Link href="/pos?panel=expenses" onClick={() => onOpen("expenses")}>Expenses</Link>
           <Link href="/clients-onboarding">Clientelle</Link>
           {canManage ? <Link href="/pos?panel=practices" onClick={() => onOpen("practices")}>Linked practices</Link> : null}
         </nav>
         <div className="management-content">
           {error ? <p className="banner danger">{error}</p> : null}
           {saved ? <p className="banner ok">Saved successfully.</p> : null}
-          {expenseSaved ? <p className="banner ok" role="status">{expenseSaved}</p> : null}
 
           {section === "stock" ? (
             <section>
@@ -751,16 +721,44 @@ export function ManagementDrawer({
               {!canManage ? <p className="management-empty">Only a Super Admin can manage staff accounts.</p> : (
                 <>
                   <div className="management-list">
-                    {staff.map((user) => <div className="management-row" key={user.id}><span><strong>{user.name}</strong><small>{user.role.replace("_", " ")} · {user.active ? "Active" : "Inactive"}</small></span></div>)}
+                    {staff.map((user) => (
+                      <div className="management-row staff-user-row" key={user.id}>
+                        <span><strong>{user.name}</strong><small>{user.role.replace("_", " ")} · {user.active ? "Active" : "Inactive"}</small></span>
+                        <form action={saveUserAction} className="staff-access-form" onSubmit={(event) => {
+                          const role = new FormData(event.currentTarget).get("role");
+                          if (role === "SUPER_ADMIN" && user.role !== "SUPER_ADMIN"
+                            && !window.confirm("Grant this user full Super Admin access to this practice? This does not grant platform-admin access.")) {
+                            event.preventDefault();
+                          }
+                        }}>
+                          <input type="hidden" name="returnTo" value="pos" />
+                          <input type="hidden" name="userId" value={user.id} />
+                          <input type="hidden" name="name" value={user.name} />
+                          <input type="hidden" name="registrationNumber" value={user.registrationNumber ?? ""} />
+                          <input type="hidden" name="active" value={user.active ? "on" : "off"} />
+                          <select name="role" aria-label={`Role for ${user.name}`} defaultValue={user.role}>
+                            <option value="VET">Veterinarian</option>
+                            <option value="ADMIN">General staff</option>
+                            <option value="SUPER_ADMIN">Practice Super Admin</option>
+                          </select>
+                          <button className="btn btn-quiet" type="submit">Save role</button>
+                        </form>
+                      </div>
+                    ))}
                     {!staff.length ? <p className="management-empty">No staff accounts found.</p> : null}
                   </div>
                   <details className="management-form-disclosure" open>
                     <summary>Add staff member</summary>
-                    <form action={saveUserAction} className="management-form">
+                    <form action={saveUserAction} className="management-form" onSubmit={(event) => {
+                      if (new FormData(event.currentTarget).get("role") === "SUPER_ADMIN"
+                        && !window.confirm("Create this user as a Practice Super Admin? This does not grant platform-admin access.")) {
+                        event.preventDefault();
+                      }
+                    }}>
                       <input type="hidden" name="returnTo" value="pos" />
                       <label className="field"><span>Name</span><input name="name" required minLength={2} /></label>
                       <div className="grid-2">
-                        <label className="field"><span>Role</span><select name="role"><option value="VET">Veterinarian</option><option value="ADMIN">General staff</option></select></label>
+                        <label className="field"><span>Role</span><select name="role"><option value="VET">Veterinarian</option><option value="ADMIN">General staff</option><option value="SUPER_ADMIN">Practice Super Admin</option></select></label>
                         <label className="field"><span>4-digit PIN</span><input name="pin" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} required /></label>
                       </div>
                       <label className="field"><span>Registration number (vets)</span><input name="registrationNumber" /></label>
@@ -960,18 +958,10 @@ export function ManagementDrawer({
             </section>
           ) : null}
 
-          {section === "expenses" && canManageExpenses ? (
+          {section === "expenses" ? (
             <section>
-              <div className="split">
-                <div>
-                  <h3>Expense history <span className="management-empty">({expenseTotalCount})</span></h3>
-                  <p className="management-empty">Expenses recorded for this branch.</p>
-                </div>
-                <button type="button" className="btn btn-primary" onClick={() => {
-                  setExpenseError("");
-                  setExpenseModalOpen(true);
-                }}><Plus size={16} />Record expense</button>
-              </div>
+              <h3>Expense history <span className="management-empty">({expenseTotalCount})</span></h3>
+              <p className="management-empty">Branch expenses are visible to staff. Use the expense icon beside Notifications to record one.</p>
               <div className="management-list">
                 {expenses.map((expense) => (
                   <div className="management-row" key={expense.id}>
@@ -1103,27 +1093,6 @@ export function ManagementDrawer({
           </form>
         </footer>
       </aside>
-      {expenseModalOpen && canManageExpenses ? (
-        <div className="expense-modal-overlay" onMouseDown={(event) => {
-          if (event.target === event.currentTarget && !expenseBusy) setExpenseModalOpen(false);
-        }}>
-          <section className="pos-admin-dialog" role="dialog" aria-modal="true" aria-labelledby="expense-modal-title">
-            <button type="button" className="pos-admin-close" aria-label="Close expense form" disabled={expenseBusy} onClick={() => setExpenseModalOpen(false)}><X size={20} /></button>
-            <h2 id="expense-modal-title">Record an expense</h2>
-            <p>Keep this separate from sales and receipts.</p>
-            <form onSubmit={saveExpense}>
-              <label htmlFor="expense-amount">Amount ({salesSymbol})</label>
-              <input id="expense-amount" name="amount" type="number" min="0.01" max="9999999999.99" step="0.01" inputMode="decimal" required />
-              <label htmlFor="expense-purpose">What was it for?</label>
-              <input id="expense-purpose" name="purpose" maxLength={250} required />
-              {expenseError ? <p className="pos-admin-error" role="alert">{expenseError}</p> : null}
-              <button type="submit" className="btn btn-primary" disabled={expenseBusy}>
-                <Banknote size={16} />{expenseBusy ? "Saving..." : "Save expense"}
-              </button>
-            </form>
-          </section>
-        </div>
-      ) : null}
     </div>
   );
 }
