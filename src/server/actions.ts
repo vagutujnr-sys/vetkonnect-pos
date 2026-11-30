@@ -562,8 +562,13 @@ export async function addLinkedPracticeAction(formData: FormData) {
     redirect(String(response.redirectUrl));
   } catch (error) {
     bubble(error);
-    await deleteRegistrationIntent(intentId);
-    redirect("/pos?panel=practices&error=Could%20not%20start%20secure%20checkout.%20Please%20try%20again.");
+    console.error("Linked practice registration failed.", error);
+    try {
+      await deleteRegistrationIntent(intentId);
+    } catch (cleanupError) {
+      console.error("Could not remove the failed linked-practice registration intent.", cleanupError);
+    }
+    redirectToPos("practices", error instanceof Error ? error.message : "Could not complete the linked-practice registration.");
   }
 }
 

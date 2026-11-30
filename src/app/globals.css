@@ -570,13 +570,20 @@ table.data th { font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppe
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
   padding: 12px 28px;
   border-bottom: 1px solid var(--line);
   background: #fbfcf9;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
 }
 .management-quicklinks a, .management-quicklinks button {
   display: inline-flex;
   align-items: center;
+  flex: none;
   min-height: 32px;
   padding: 0 12px;
   border: 1px solid #e1e9df;
@@ -586,6 +593,7 @@ table.data th { font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppe
   font: inherit;
   font-size: 0.76rem;
   font-weight: 700;
+  white-space: nowrap;
   cursor: pointer;
 }
 .management-quicklinks a:hover, .management-quicklinks button:hover { border-color: #b9d3be; background: var(--brand-soft); color: var(--brand-dark); }

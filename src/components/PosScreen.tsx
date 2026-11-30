@@ -687,12 +687,12 @@ export function PosScreen({
           <span>Kennel management</span>
         </Link>
         <div className="pos-toolbar-actions">
-          <Link href="/notifications" className="pos-icon" title="Notifications" aria-label="Notifications"><Bell size={21} /></Link>
           <button type="button" className="pos-icon" title="Record an expense" aria-label="Record an expense" onClick={() => {
             setExpenseError("");
             setExpenseSaved("");
             setExpenseModalOpen(true);
           }}><Banknote size={21} /></button>
+          <Link href="/notifications" className="pos-icon" title="Notifications" aria-label="Notifications"><Bell size={21} /></Link>
           <button
             type="button"
             className="pos-avatar"
