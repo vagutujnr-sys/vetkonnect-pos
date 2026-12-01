@@ -18,10 +18,14 @@ export function ClientsOnboardingForm({
   organizationName,
   logoUrl,
   staffName,
+  embedded = false,
+  onClose,
 }: {
   organizationName: string;
   logoUrl: string | null;
   staffName: string;
+  embedded?: boolean;
+  onClose?: () => void;
 }) {
   const [owner, setOwner] = useState<OwnerForm>(emptyOwner);
   const [pets, setPets] = useState<PetForm[]>([createPet(1)]);
@@ -33,6 +37,8 @@ export function ClientsOnboardingForm({
   function updatePet(id: number, field: keyof Omit<PetForm, "id">, value: string) {
     setPets((current) => current.map((pet) => pet.id === id ? { ...pet, [field]: value } : pet));
   }
+
+  const PageContainer = embedded ? "div" : "main";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -71,15 +77,24 @@ export function ClientsOnboardingForm({
   }
 
   return (
-    <main className="client-onboarding-page">
+    <PageContainer className={`client-onboarding-page${embedded ? " client-onboarding-embedded" : ""}`}>
       <header className="client-onboarding-topbar">
         <div className="client-onboarding-practice">
           <img className="client-onboarding-logo" src={logoUrl || "/vetkonnect-logo.png"} alt="" />
           <span><strong>{organizationName}</strong><small>Client registration</small></span>
         </div>
-        <form action={lockClientsOnboardingAction}>
-          <button className="client-onboarding-lock" type="submit"><LockKeyhole size={17} /> Lock screen</button>
-        </form>
+        {embedded ? (
+          <div className="client-onboarding-actions">
+            <button className="client-onboarding-lock" type="button" onClick={onClose}>Close</button>
+            <form action={lockClientsOnboardingAction}>
+              <button className="client-onboarding-lock" type="submit"><LockKeyhole size={17} /> Lock screen</button>
+            </form>
+          </div>
+        ) : (
+          <form action={lockClientsOnboardingAction}>
+            <button className="client-onboarding-lock" type="submit"><LockKeyhole size={17} /> Lock screen</button>
+          </form>
+        )}
       </header>
 
       <section className="client-onboarding-content">
@@ -148,6 +163,6 @@ export function ClientsOnboardingForm({
           </footer>
         </form>
       </section>
-    </main>
+    </PageContainer>
   );
 }

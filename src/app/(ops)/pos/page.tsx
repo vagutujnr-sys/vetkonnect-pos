@@ -20,8 +20,8 @@ function countFromQuery(value?: string) {
 
 async function loadLinkedPractices(session: NonNullable<Awaited<ReturnType<typeof getSession>>>) {
   const [{ data: ownerData, error: ownerError }, { data: linkedData, error: linkedError }] = await Promise.all([
-    billingSupabaseAdmin().from("linked_practices").select("*").eq("owner_user_id", session.id),
-    billingSupabaseAdmin().from("linked_practices").select("*").eq("practice_user_id", session.id),
+    billingSupabaseAdmin().from("linked_practices").select("*").eq("owner_organization_id", session.organizationId),
+    billingSupabaseAdmin().from("linked_practices").select("*").eq("practice_organization_id", session.organizationId),
   ]);
   throwDatabaseError(ownerError);
   throwDatabaseError(linkedError);
@@ -204,6 +204,21 @@ export default async function PosPage({
       .range((expensePage - 1) * 30, expensePage * 30 - 1)
     : null;
   if (expenseResult) throwDatabaseError(expenseResult.error);
+  const { data: popularityData, error: popularityError } = await supabaseAdmin().rpc("get_pos_catalog_popularity", {
+    p_organization_id: organizationId,
+    p_branch_id: branchId,
+    p_since: new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString(),
+  });
+  throwDatabaseError(popularityError);
+  const catalogPopularity = Object.fromEntries(fromDatabase<{
+    itemType: string;
+    itemId: string;
+    unitsSold: number;
+    searchSelections: number;
+  }[]>(popularityData ?? []).map((item) => [
+    `${item.itemType}:${item.itemId}`,
+    { unitsSold: item.unitsSold, searchSelections: item.searchSelections },
+  ]));
   const expenses = fromDatabase<{
     id: string;
     amount: number;
@@ -395,6 +410,8 @@ export default async function PosPage({
         label: `${patient.name} / ${patient.owner?.fullName ?? "No client"} · ${ageLabel(patient.dob, patient.estimatedAge)}`,
       }))}
       canManage={session.role === "SUPER_ADMIN"}
+      canAccessPrinterSettings={session.role === "ADMIN" || session.role === "SUPER_ADMIN"}
+      isGeneralAdmin={session.role === "ADMIN"}
       categories={categories.map((category) => ({
         value: category.name,
         label: categoryLabel(category.name),
@@ -404,6 +421,7 @@ export default async function PosPage({
         initialPanel,
         error: query.error,
         saved: query.saved === "1",
+        catalogPopularity,
         catalogImportSummary: query.catalogImport === "1"
           ? `Catalog copied: ${countFromQuery(query.productsCopied)} products and ${countFromQuery(query.medicinesCopied)} medicines added; ${countFromQuery(query.productsSkipped)} products and ${countFromQuery(query.medicinesSkipped)} medicines already existed and were skipped. No stock quantities or medicine batches were copied.`
           : undefined,

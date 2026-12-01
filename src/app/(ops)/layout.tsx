@@ -43,12 +43,15 @@ export default async function OpsLayout({ children }: { children: React.ReactNod
     .limit(8);
   throwDatabaseError(noticesError);
   const notices = fromDatabase<{ id: string; title: string; body: string; href: string | null }[]>(noticesData ?? []);
+  const notificationCursor = new Date().toISOString();
   return (
     <Shell
       clinic={settings?.clinicName ?? organization.name}
       userName={user.name}
       timeoutMinutes={settings?.lockTimeoutMinutes ?? 5}
       notices={notices}
+      canReceiveAdminNotifications={user.role === "SUPER_ADMIN"}
+      notificationCursor={notificationCursor}
     >
       {children}
     </Shell>

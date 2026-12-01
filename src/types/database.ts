@@ -62,6 +62,29 @@ export type Database = {
         };
         Returns: Record<string, unknown>;
       };
+      get_pos_catalog_popularity: {
+        Args: {
+          p_organization_id: string;
+          p_branch_id: string;
+          p_since: string;
+        };
+        Returns: {
+          item_type: string;
+          item_id: string;
+          units_sold: number;
+          search_selections: number;
+        }[];
+      };
+      record_pos_catalog_search_selection: {
+        Args: {
+          p_user_id: string;
+          p_organization_id: string;
+          p_branch_id: string;
+          p_item_type: string;
+          p_item_id: string;
+        };
+        Returns: undefined;
+      };
       next_sequence: {
         Args: { p_organization_id: string; p_key: string };
         Returns: number;

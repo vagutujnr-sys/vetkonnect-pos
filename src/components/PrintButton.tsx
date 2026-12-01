@@ -6,7 +6,7 @@ import { BluetoothPrinterTransport } from "@/lib/print/bluetooth-printer-transpo
 import { PrinterService } from "@/lib/print/printer-service";
 import type { EscPosReceipt } from "@/lib/print/escpos-builder";
 import { loadPrinterConfig } from "@/lib/print/printer-types";
-import { clearPrinterTransport, getConnectedPrinterTransport, getPrinterTransport, setPrinterTransport } from "@/lib/print/printer-session";
+import { clearPrinterTransport, getConnectedPrinterTransport, setPrinterTransport } from "@/lib/print/printer-session";
 
 export function PrintButton({
   kind,
@@ -122,30 +122,26 @@ export function PrintButton({
     setBluetoothPrinting(true);
     try {
       let config = loadPrinterConfig(printerStorageKey);
+      if (config.deviceId) setBluetoothMessage("Preparing the saved printer connection…");
       const sharedResult = config.deviceId ? await printThroughOpener(receipt) : null;
       let saveWarning = "";
       let result = sharedResult;
       if (!result) {
-        let transport = getPrinterTransport(printerStorageKey);
+        let transport: BluetoothPrinterTransport;
         let connectedDevice: { id: string; name: string };
-        if (!transport?.connected) {
-          transport = new BluetoothPrinterTransport();
-          if (config.deviceId) {
-            await transport.reconnectAuthorized(config.deviceId, config.characteristicUuids.split(","));
-            connectedDevice = {
-              id: config.deviceId,
-              name: transport.device?.name || config.displayName || "Bluetooth printer",
-            };
-          } else {
-            setBluetoothMessage("Choose your BLE printer in the Bluetooth device chooser…");
-            connectedDevice = await transport.requestAndConnect(config.serviceUuids, config.characteristicUuids.split(","));
-          }
-          setPrinterTransport(printerStorageKey, transport);
-        } else {
+        if (config.deviceId) {
+          setBluetoothMessage("Connecting to your saved printer if needed…");
+          transport = await getConnectedPrinterTransport(printerStorageKey, config);
           connectedDevice = {
             id: config.deviceId,
             name: transport.device?.name || config.displayName || "Bluetooth printer",
           };
+        } else {
+          clearPrinterTransport(printerStorageKey);
+          transport = new BluetoothPrinterTransport();
+          setBluetoothMessage("Choose your BLE printer in the Bluetooth device chooser…");
+          connectedDevice = await transport.requestAndConnect(config.serviceUuids, config.characteristicUuids.split(","));
+          setPrinterTransport(printerStorageKey, transport);
         }
         config = {
           ...config,
@@ -160,11 +156,10 @@ export function PrintButton({
           const reason = storageError instanceof Error ? ` ${storageError.message}` : "";
           saveWarning = ` The printer connection could not be saved on this device.${reason}`;
         }
-        if (!transport.writableCharacteristic) {
+        if (!transport.isConnected || !transport.writableCharacteristic) {
           throw new Error("Connected, but no writable printer characteristic was found. Check the BLE UUID settings in Printer Setup.");
         }
-        const connectedTransport = await getConnectedPrinterTransport(printerStorageKey, config);
-        result = await PrinterService.receipt(connectedTransport, receipt, config);
+        result = await PrinterService.receipt(transport, receipt, config);
       }
       let auditNotice = "";
       try {

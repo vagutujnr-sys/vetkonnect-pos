@@ -639,7 +639,6 @@ export async function switchLinkedPracticeAction(formData: FormData) {
     const practiceOrganizationId = text(formData, "practiceOrganizationId");
     const { data, error } = await billingSupabaseAdmin().from("linked_practices")
       .select("practice_user_id,practice_organization_id")
-      .eq("owner_user_id", session.id)
       .eq("owner_organization_id", session.organizationId)
       .eq("practice_organization_id", practiceOrganizationId)
       .maybeSingle();
@@ -650,7 +649,6 @@ export async function switchLinkedPracticeAction(formData: FormData) {
   } else if (direction === "owner") {
     const { data, error } = await billingSupabaseAdmin().from("linked_practices")
       .select("owner_user_id,owner_organization_id")
-      .eq("practice_user_id", session.id)
       .eq("practice_organization_id", session.organizationId)
       .maybeSingle();
     throwDatabaseError(error);
@@ -753,6 +751,45 @@ export async function openNotification(id: string) {
   }
   revalidatePath("/pos");
   redirect("/pos?panel=notifications");
+}
+
+export async function pollAdminNotificationsAction(after: string) {
+  const user = await actor();
+  if (user.role !== "SUPER_ADMIN") {
+    return { ok: false as const, error: "Practice Super Admin access required." };
+  }
+  if (typeof after !== "string" || !after.trim()) {
+    return { ok: false as const, error: "A valid notification cursor is required." };
+  }
+  const cursor = new Date(after);
+  if (Number.isNaN(cursor.getTime())) {
+    return { ok: false as const, error: "A valid notification cursor is required." };
+  }
+  try {
+    const { data, error } = await supabaseAdmin().from("notifications")
+      .select("id,title,body,created_at,href")
+      .eq("organization_id", user.organizationId)
+      .eq("branch_id", user.branchId)
+      .eq("user_id", user.id)
+      .gt("created_at", cursor.toISOString())
+      .order("created_at", { ascending: true })
+      .limit(50);
+    throwDatabaseError(error);
+    const notifications = fromDatabase<{
+      id: string;
+      title: string;
+      body: string;
+      createdAt: Date;
+      href: string | null;
+    }[]>(data ?? []);
+    return { ok: true as const, notifications, serverNow: new Date().toISOString() };
+  } catch (error) {
+    bubble(error);
+    return {
+      ok: false as const,
+      error: error instanceof Error ? error.message : "Could not check for new notifications.",
+    };
+  }
 }
 
 export async function markNotificationReadAction(notificationId: string) {
@@ -1238,6 +1275,28 @@ export async function checkoutAction(input: {
   }
 }
 
+export async function recordCatalogSearchSelectionAction(input: {
+  itemType: "SERVICE" | "MEDICATION" | "PRODUCT";
+  itemId: string;
+}) {
+  const user = await actor();
+  if (!input.itemId.trim()) return { ok: false as const, error: "Choose a catalog item." };
+  try {
+    const { error } = await supabaseAdmin().rpc("record_pos_catalog_search_selection", {
+      p_user_id: user.id,
+      p_organization_id: user.organizationId,
+      p_branch_id: user.branchId,
+      p_item_type: input.itemType,
+      p_item_id: input.itemId,
+    });
+    throwDatabaseError(error);
+    return { ok: true as const };
+  } catch (error) {
+    bubble(error);
+    return { ok: false as const, error: error instanceof Error ? error.message : "Could not record item search activity." };
+  }
+}
+
 export async function refundAction(formData: FormData) {
   const user = await actor();
   const saleId = text(formData, "saleId");
@@ -1588,6 +1647,66 @@ export async function saveSettingsAction(formData: FormData) {
   } catch (error) {
     bubble(error);
     redirectToPos("settings", error instanceof Error ? error.message : "Could not save");
+  }
+}
+
+export async function changeOwnPinAction(formData: FormData) {
+  const user = await actor();
+  const attemptKey = `pin-change:${user.organizationId}:${user.id}`;
+  const locked = attempts.get(attemptKey);
+  if (locked && locked.until > Date.now()) {
+    redirectToPos("settings", "Too many incorrect PIN attempts. Wait 30 seconds.");
+  }
+  try {
+    if (user.role !== "ADMIN") throw new Error("Only a general administrator can update a PIN here.");
+    const currentPin = text(formData, "currentPin");
+    const newPin = text(formData, "newPin");
+    const confirmPin = text(formData, "confirmPin");
+    if (!isFourDigitPin(currentPin) || !isFourDigitPin(newPin)) {
+      throw new Error("Current and new PINs must each contain 4 digits.");
+    }
+    if (newPin !== confirmPin) throw new Error("The new PINs do not match.");
+
+    const client = supabaseAdmin();
+    const { data: currentData, error: currentError } = await client.from("users")
+      .select("pin_hash").eq("id", user.id).eq("organization_id", user.organizationId)
+      .eq("active", true).maybeSingle();
+    throwDatabaseError(currentError);
+    const currentUser = currentData ? fromDatabase<{ pinHash: string }>(currentData) : null;
+    if (!currentUser || !verifyPin(currentPin, currentUser.pinHash)) {
+      const count = locked?.until && locked.until <= Date.now() ? 1 : (locked?.count ?? 0) + 1;
+      attempts.set(attemptKey, { count, until: count >= 5 ? Date.now() + 30_000 : 0 });
+      throw new Error("The current PIN is incorrect.");
+    }
+    attempts.delete(attemptKey);
+    if (verifyPin(newPin, currentUser.pinHash)) throw new Error("Choose a PIN different from your current PIN.");
+
+    const { data: userRowsData, error: userRowsError } = await client.from("users")
+      .select("id,pin_hash").eq("organization_id", user.organizationId);
+    throwDatabaseError(userRowsError);
+    const userRows = fromDatabase<{ id: string; pinHash: string }[]>(userRowsData ?? []);
+    if (userRows.some((row) => row.id !== user.id && verifyPin(newPin, row.pinHash))) {
+      throw new Error("That PIN is already assigned in this practice.");
+    }
+
+    const { data: updatedUser, error: updateError } = await client.from("users").update({ pin_hash: hashPin(newPin) })
+      .eq("id", user.id).eq("organization_id", user.organizationId).eq("active", true).select("id").maybeSingle();
+    throwDatabaseError(updateError);
+    if (!updatedUser) throw new Error("Your staff account is no longer active. Sign in again.");
+    attempts.delete(attemptKey);
+    await writeAudit({
+      organizationId: user.organizationId,
+      branchId: user.branchId,
+      userId: user.id,
+      action: "SETTINGS_CHANGE",
+      entity: "User",
+      entityId: user.id,
+      details: { pinChanged: true },
+    });
+    redirectToPos("settings");
+  } catch (error) {
+    bubble(error);
+    redirectToPos("settings", error instanceof Error ? error.message : "Could not update your login PIN.");
   }
 }
 

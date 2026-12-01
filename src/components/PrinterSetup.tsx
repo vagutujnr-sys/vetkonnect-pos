@@ -37,7 +37,7 @@ export function PrinterSetup({ storageKey }: { storageKey: string }) {
       setConfig(saved);
       setPrinterName(saved.displayName);
       const activeTransport = getPrinterTransport(storageKey);
-      if (activeTransport?.connected) {
+      if (activeTransport?.isConnected) {
         transportRef.current = activeTransport;
         activeTransport.setConnectionChangeHandler(setConnected);
         setConnected(true);
@@ -120,7 +120,7 @@ export function PrinterSetup({ storageKey }: { storageKey: string }) {
 
   async function printTestReceipt() {
     const transport = transportRef.current;
-    if (!transport?.connected) {
+    if (!transport?.isConnected) {
       setPrintResult("Not sent: connect to a BLE printer first.");
       return;
     }
@@ -204,6 +204,7 @@ export function PrinterSetup({ storageKey }: { storageKey: string }) {
         {!secureContext ? <p className="banner danger">Web Bluetooth requires HTTPS. Localhost is treated as secure by supported browsers.</p> : null}
         {!apiAvailable ? <p className="banner">This browser does not expose Web Bluetooth. Bluetooth Classic SPP printers cannot be controlled by this web app; use a native Android Bluetooth bridge or Capacitor integration.</p> : null}
         <p className="row-meta">If Android asks for the generic printer pairing PIN, enter 0000 in the system prompt. VetKonnect never requests or stores it.</p>
+        <p className="row-meta">After the first connection, POS receipts reconnect to this authorized printer automatically when possible. Keep the POS/browser open; Android may suspend Bluetooth in background tabs or disconnect an idle printer.</p>
         {connectionError ? <p className="banner danger" role="alert">{connectionError}</p> : null}
         {storageError ? <p className="banner danger" role="alert">{storageError}</p> : null}
       </section>

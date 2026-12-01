@@ -3,16 +3,17 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Banknote, Bell, Boxes, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, FileText, Grid2X2, Package, PawPrint, Pill, Search, Stethoscope, UserRound, X } from "lucide-react";
+import { Banknote, Bell, Boxes, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, FileText, Grid2X2, List, Package, PawPrint, Pill, Search, Stethoscope, UserPlus, UserRound, X } from "lucide-react";
 import { formatMoney } from "@/lib/money";
 import { toDateInput } from "@/lib/dates";
-import { checkoutAction, recordExpenseAction, savePatientPosNoteAction } from "@/server/actions";
+import { checkoutAction, recordCatalogSearchSelectionAction, recordExpenseAction, savePatientPosNoteAction } from "@/server/actions";
 import { PrinterService } from "@/lib/print/printer-service";
 import { getConnectedPrinterTransport } from "@/lib/print/printer-session";
 import { loadPrinterConfig } from "@/lib/print/printer-types";
 import type { EscPosReceipt } from "@/lib/print/escpos-builder";
 import { LocalStatus } from "./LocalStatus";
 import { ManagementDrawer } from "./ManagementDrawer";
+import { ClientsOnboardingForm } from "./ClientsOnboardingForm";
 
 type Item = {
   key: string;
@@ -93,6 +94,8 @@ export function PosScreen({
   clinicName,
   printerStorageKey,
   canManage,
+  canAccessPrinterSettings,
+  isGeneralAdmin,
   categories,
   subscription,
   management,
@@ -107,6 +110,8 @@ export function PosScreen({
   clinicName: string;
   printerStorageKey: string;
   canManage: boolean;
+  canAccessPrinterSettings: boolean;
+  isGeneralAdmin: boolean;
   categories: PosCategory[];
   subscription: Subscription;
   management: {
@@ -116,6 +121,7 @@ export function PosScreen({
     error?: string;
     saved?: boolean;
     catalogImportSummary?: string;
+    catalogPopularity: Record<string, { unitsSold: number; searchSelections: number }>;
     dailySales: {
       id: string;
       receiptNumber: string;
@@ -202,6 +208,10 @@ export function PosScreen({
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("ALL");
   const [page, setPage] = useState(0);
+  const [catalogView, setCatalogView] = useState<"grid" | "list">("grid");
+  const [catalogSort, setCatalogSort] = useState<"popular" | "name">("popular");
+  const [catalogPopularity, setCatalogPopularity] = useState(management.catalogPopularity);
+  const [catalogNotice, setCatalogNotice] = useState("");
   const [patientId, setPatientId] = useState("");
   const [ownerId, setOwnerId] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -223,6 +233,8 @@ export function PosScreen({
   const [customFee, setCustomFee] = useState("");
   const [drawerSection, setDrawerSection] = useState<"stock" | "patients" | "users" | "settings" | "categories" | "printers" | "sales" | "practices" | "clients" | "expenses" | "notifications">(management.initialPanel ?? "stock");
   const [drawerOpen, setDrawerOpen] = useState(Boolean(management.initialPanel));
+  const [newNotificationCount, setNewNotificationCount] = useState(0);
+  const [clientelleOpen, setClientelleOpen] = useState(false);
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
   const [expenseBusy, setExpenseBusy] = useState(false);
   const [expenseError, setExpenseError] = useState("");
@@ -240,6 +252,30 @@ export function PosScreen({
     setDrawerSection(management.initialPanel ?? "stock");
     setDrawerOpen(Boolean(management.initialPanel));
   }, [management.initialPanel]);
+
+  useEffect(() => {
+    setCatalogPopularity(management.catalogPopularity);
+  }, [management.catalogPopularity]);
+
+  useEffect(() => {
+    const handleNewNotifications = (event: Event) => {
+      const count = (event as CustomEvent<{ count?: number }>).detail?.count ?? 0;
+      if (count < 1) return;
+      setNewNotificationCount((current) => current + count);
+      if (drawerOpen && drawerSection === "notifications") router.refresh();
+    };
+    window.addEventListener("vetkonnect:admin-notifications", handleNewNotifications);
+    return () => window.removeEventListener("vetkonnect:admin-notifications", handleNewNotifications);
+  }, [drawerOpen, drawerSection, router]);
+
+  useEffect(() => {
+    try {
+      const savedView = localStorage.getItem(`${printerStorageKey}:catalog-view`);
+      if (savedView === "grid" || savedView === "list") setCatalogView(savedView);
+    } catch (storageError) {
+      setCatalogNotice(storageError instanceof Error ? `Could not load catalog layout preference: ${storageError.message}` : "Could not load catalog layout preference.");
+    }
+  }, [printerStorageKey]);
 
   useEffect(() => {
     if (!saleToast) return;
@@ -321,19 +357,20 @@ export function PosScreen({
   }, []);
 
   useEffect(() => {
-    if (!drawerOpen && !cartDrawerOpen && !customOpen && !patientNotesOpen && !expenseModalOpen) return;
+    if (!drawerOpen && !cartDrawerOpen && !customOpen && !patientNotesOpen && !expenseModalOpen && !clientelleOpen) return;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setDrawerOpen(false);
         setCartDrawerOpen(false);
         setCustomOpen(false);
         setPatientNotesOpen(false);
+        setClientelleOpen(false);
         if (!expenseBusy) setExpenseModalOpen(false);
       }
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [cartDrawerOpen, customOpen, drawerOpen, expenseBusy, expenseModalOpen, patientNotesOpen]);
+  }, [cartDrawerOpen, clientelleOpen, customOpen, drawerOpen, expenseBusy, expenseModalOpen, patientNotesOpen]);
 
   useEffect(() => {
     if (category !== "ALL" && category !== "SERVICES" && !categories.some((item) => item.value === category)) {
@@ -343,18 +380,59 @@ export function PosScreen({
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return items.filter((item) => {
+    const matches = items.filter((item) => {
       const matchesCategory =
         category === "ALL" ||
         (category === "SERVICES" && item.itemType === "SERVICE") ||
         (category !== "SERVICES" && item.itemType !== "SERVICE" && item.category === category);
       return matchesCategory && (!q || `${item.name} ${item.detail ?? ""} ${item.searchText ?? ""}`.toLowerCase().includes(q));
     });
-  }, [category, items, query]);
+    return matches.sort((a, b) => {
+      if (catalogSort === "popular") {
+        const popularityA = catalogPopularity[`${a.itemType}:${a.itemId}`] ?? { unitsSold: 0, searchSelections: 0 };
+        const popularityB = catalogPopularity[`${b.itemType}:${b.itemId}`] ?? { unitsSold: 0, searchSelections: 0 };
+        return popularityB.unitsSold - popularityA.unitsSold ||
+          popularityB.searchSelections - popularityA.searchSelections ||
+          a.name.localeCompare(b.name);
+      }
+      return a.name.localeCompare(b.name);
+    });
+  }, [catalogPopularity, catalogSort, category, items, query]);
 
   const pageCount = Math.max(1, Math.ceil(results.length / 8));
   const activePage = Math.min(page, pageCount - 1);
   const pageItems = results.slice(activePage * 8, activePage * 8 + 8);
+  const displayItems = catalogView === "grid"
+    ? Array.from({ length: 8 }, (_, slot) => pageItems[slot] ?? null)
+    : pageItems;
+
+  function changeCatalogView(view: "grid" | "list") {
+    setCatalogView(view);
+    try {
+      localStorage.setItem(`${printerStorageKey}:catalog-view`, view);
+      setCatalogNotice("");
+    } catch (storageError) {
+      setCatalogNotice(storageError instanceof Error ? `Layout changed, but could not save the preference: ${storageError.message}` : "Layout changed, but could not save the preference.");
+    }
+  }
+
+  function trackSearchSelection(item: Item) {
+    if (!query.trim()) return;
+    void recordCatalogSearchSelectionAction({ itemType: item.itemType, itemId: item.itemId }).then((result) => {
+      if (!result.ok) {
+        setCatalogNotice(`Item added, but search popularity could not be updated: ${result.error}`);
+        return;
+      }
+      setCatalogPopularity((current) => {
+        const key = `${item.itemType}:${item.itemId}`;
+        const existing = current[key] ?? { unitsSold: 0, searchSelections: 0 };
+        return { ...current, [key]: { ...existing, searchSelections: existing.searchSelections + 1 } };
+      });
+      setCatalogNotice("");
+    }).catch((trackingError: unknown) => {
+      setCatalogNotice(`Item added, but search popularity could not be updated: ${trackingError instanceof Error ? trackingError.message : "request failed"}`);
+    });
+  }
 
   const subtotal = roundMoney(cart.reduce(
     (sum, line) => sum + priceForQuantity(line.pricingTiers, line.quantity, line.price),
@@ -517,6 +595,7 @@ export function PosScreen({
           },
         ];
       });
+      trackSearchSelection(item);
       return;
     }
     if (item.itemType === "PRODUCT") {
@@ -549,6 +628,7 @@ export function PosScreen({
           quantity: 1, max, pricingTiers,
         }];
       });
+      trackSearchSelection(item);
       return;
     }
     setCart((lines) => {
@@ -559,6 +639,7 @@ export function PosScreen({
         price: item.price, quantity: 1, taxable: item.taxable,
       }];
     });
+    trackSearchSelection(item);
   }
 
   function addCustom() {
@@ -690,21 +771,26 @@ export function PosScreen({
           <Search size={19} aria-hidden="true" />
           <input value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} placeholder="Search products, SKUs, or services..." aria-label="Search products and services" />
         </label>
-        <Link href="/patients" className="pos-patient-link">
+        <button type="button" className="pos-patient-link" onClick={() => {
+          setDrawerSection("patients");
+          setDrawerOpen(true);
+        }}>
           <PawPrint size={17} aria-hidden="true" />
           <span>Kennel management</span>
-        </Link>
+        </button>
         <div className="pos-toolbar-actions">
+          <button type="button" className="pos-icon" title="Open Clientelle registration" aria-label="Open Clientelle registration" aria-controls="clientelle-registration" aria-expanded={clientelleOpen} onClick={() => setClientelleOpen(true)}><UserPlus size={21} /></button>
           <button type="button" className="pos-icon" title="Record an expense" aria-label="Record an expense" onClick={() => {
             setExpenseError("");
             setExpenseSaved("");
             setExpenseModalOpen(true);
           }}><Banknote size={21} /></button>
-          <button type="button" className="pos-icon" title="Notifications" aria-label="Notifications" aria-controls="management-drawer" aria-expanded={drawerOpen && drawerSection === "notifications"} onClick={() => {
+          <button type="button" className="pos-icon" title={newNotificationCount ? `${newNotificationCount} new notifications` : "Notifications"} aria-label={newNotificationCount ? `Notifications, ${newNotificationCount} new` : "Notifications"} aria-controls="management-drawer" aria-expanded={drawerOpen && drawerSection === "notifications"} onClick={() => {
             setDrawerSection("notifications");
             setDrawerOpen(true);
+            setNewNotificationCount(0);
             router.push("/pos?panel=notifications");
-          }}><Bell size={21} /></button>
+          }}><Bell size={21} />{newNotificationCount ? <span className="pos-notification-count" aria-hidden="true">{newNotificationCount > 9 ? "9+" : newNotificationCount}</span> : null}</button>
           <button
             type="button"
             className="pos-avatar"
@@ -735,8 +821,15 @@ export function PosScreen({
         salesFrom={management.salesFrom}
         salesTo={management.salesTo}
         onClose={() => setDrawerOpen(false)}
-        onOpen={(section) => { setDrawerSection(section); setDrawerOpen(true); }}
+        onOpen={(section) => {
+          setDrawerSection(section);
+          setDrawerOpen(true);
+          if (section === "notifications") setNewNotificationCount(0);
+        }}
+        onOpenClientelle={() => { setDrawerOpen(false); setClientelleOpen(true); }}
         canManage={canManage}
+        canAccessPrinterSettings={canAccessPrinterSettings}
+        isGeneralAdmin={isGeneralAdmin}
         canStockTake={management.canStockTake}
         categories={categories}
         subscription={subscription}
@@ -752,6 +845,22 @@ export function PosScreen({
         saved={management.saved}
         catalogImportSummary={management.catalogImportSummary}
       />
+
+      {clientelleOpen ? (
+        <div className="clientelle-sheet-overlay" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setClientelleOpen(false);
+        }}>
+          <section id="clientelle-registration" className="clientelle-sheet" role="dialog" aria-modal="true" aria-label="Clientelle registration">
+            <ClientsOnboardingForm
+              organizationName={clinicName}
+              logoUrl={null}
+              staffName={userName}
+              embedded
+              onClose={() => setClientelleOpen(false)}
+            />
+          </section>
+        </div>
+      ) : null}
 
       {expenseSaved ? <p className="banner ok pos-error" role="status">{expenseSaved}</p> : null}
       {expenseModalOpen ? (
@@ -794,11 +903,27 @@ export function PosScreen({
         <section className="pos-catalog" aria-labelledby="pos-catalog-title">
           <header className="pos-catalog-head">
             <h1 id="pos-catalog-title">Products &amp; Services</h1>
-            <span>{results.length} items</span>
+            <div className="pos-catalog-tools">
+              <span>{results.length} items</span>
+              <label className="pos-catalog-sort">
+                <span>Sort</span>
+                <select value={catalogSort} onChange={(event) => {
+                  setCatalogSort(event.currentTarget.value === "name" ? "name" : "popular");
+                  setPage(0);
+                }}>
+                  <option value="popular">Most popular · 90 days</option>
+                  <option value="name">Name · A–Z</option>
+                </select>
+              </label>
+              <div className="pos-catalog-layout" role="group" aria-label="Catalog layout">
+                <button type="button" className={catalogView === "grid" ? "active" : ""} aria-label="Show products as a grid" aria-pressed={catalogView === "grid"} onClick={() => changeCatalogView("grid")}><Grid2X2 size={17} aria-hidden="true" /></button>
+                <button type="button" className={catalogView === "list" ? "active" : ""} aria-label="Show products as a list" aria-pressed={catalogView === "list"} onClick={() => changeCatalogView("list")}><List size={17} aria-hidden="true" /></button>
+              </div>
+            </div>
           </header>
-          <div className="pos-product-grid">
-              {Array.from({ length: 8 }, (_, slot) => {
-                const item = pageItems[slot];
+          {catalogNotice ? <p className="banner" role="status">{catalogNotice}</p> : null}
+          <div className={`pos-product-grid${catalogView === "list" ? " is-list" : ""}`}>
+              {displayItems.map((item, slot) => {
                 if (!item) return <div key={`empty-${slot}`} className="pos-product-empty" aria-hidden="true" />;
                 const inCart = cart.filter((line) => line.itemId === item.itemId && line.itemType === item.itemType);
                 const qty = inCart.reduce((sum, line) => sum + line.quantity, 0);

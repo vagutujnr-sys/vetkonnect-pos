@@ -22,6 +22,10 @@ export class BluetoothPrinterTransport {
   private server: Awaited<ReturnType<NonNullable<BluetoothDeviceLike["gatt"]>["connect"]>> | null = null;
   private onConnectionChange?: (connected: boolean) => void;
 
+  get isConnected() {
+    return this.connected && Boolean(this.server?.connected);
+  }
+
   constructor(onConnectionChange?: (connected: boolean) => void) {
     this.onConnectionChange = onConnectionChange;
   }
@@ -33,6 +37,7 @@ export class BluetoothPrinterTransport {
   private readonly onDisconnected = () => {
     this.connected = false;
     this.server = null;
+    this.services = [];
     this.writableCharacteristic = null;
     this.onConnectionChange?.(false);
   };
@@ -115,20 +120,25 @@ export class BluetoothPrinterTransport {
 
   async write(bytes: Uint8Array) {
     const characteristic = this.writableCharacteristic;
-    if (!this.connected || !this.server?.connected) throw new Error("The GATT connection is no longer active.");
+    if (!this.isConnected) throw new Error("The GATT connection is no longer active.");
     if (!characteristic) throw new Error("No writable printer characteristic was discovered. Check the printer's BLE service and characteristic UUIDs.");
     const chunkSize = 20;
     for (let offset = 0; offset < bytes.length; offset += chunkSize) {
       const buffer = bytes.slice(offset, offset + chunkSize).buffer as ArrayBuffer;
-      if (characteristic.properties.write && characteristic.writeValueWithResponse) {
-        await characteristic.writeValueWithResponse(buffer);
-      } else if (characteristic.properties.writeWithoutResponse && characteristic.writeValueWithoutResponse) {
-        await characteristic.writeValueWithoutResponse(buffer);
-        await delay(12);
-      } else if (characteristic.writeValue) {
-        await characteristic.writeValue(buffer);
-      } else {
-        throw new Error("The selected characteristic reports no supported write operation.");
+      try {
+        if (characteristic.properties.write && characteristic.writeValueWithResponse) {
+          await characteristic.writeValueWithResponse(buffer);
+        } else if (characteristic.properties.writeWithoutResponse && characteristic.writeValueWithoutResponse) {
+          await characteristic.writeValueWithoutResponse(buffer);
+          await delay(20);
+        } else if (characteristic.writeValue) {
+          await characteristic.writeValue(buffer);
+        } else {
+          throw new Error("The selected characteristic reports no supported write operation.");
+        }
+      } catch (error) {
+        const detail = error instanceof Error ? ` ${error.message}` : "";
+        throw new Error(`Printing was interrupted after approximately ${offset} of ${bytes.length} bytes. Check whether a partial receipt printed before trying again.${detail}`);
       }
     }
     return bytes.length;

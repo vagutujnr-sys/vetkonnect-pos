@@ -42,9 +42,10 @@ export default async function AdminSection({
   const organizationId = session.organizationId;
   const client = supabaseAdmin();
   if (section === "practices") {
+    if (session.role !== "SUPER_ADMIN") notFound();
     const [{ data: ownerData, error: ownerError }, { data: linkedData, error: linkedError }] = await Promise.all([
-      billingSupabaseAdmin().from("linked_practices").select("*").eq("owner_user_id", session.id),
-      billingSupabaseAdmin().from("linked_practices").select("*").eq("practice_user_id", session.id),
+      billingSupabaseAdmin().from("linked_practices").select("*").eq("owner_organization_id", session.organizationId),
+      billingSupabaseAdmin().from("linked_practices").select("*").eq("practice_organization_id", session.organizationId),
     ]);
     throwDatabaseError(ownerError);
     throwDatabaseError(linkedError);
@@ -87,7 +88,7 @@ export default async function AdminSection({
     return (
       <div>
         <h1>Linked practices</h1>
-        <p className="sub">Each practice has its own URL, records, staff, and $5/month subscription. Use the same Super Admin account to switch between them.</p>
+        <p className="sub">Each practice has its own URL, records, staff, and $5/month subscription. Any Super Admin in a linked practice can switch between them.</p>
         <div className="list">
           <div className="row">
             <span className="stack"><span className="row-title">{currentOrganization?.name ?? "Current practice"}</span><span className="row-meta">Current · {currentOrganization?.slug}</span></span>

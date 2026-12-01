@@ -7,6 +7,7 @@ import { ArrowLeft, Boxes, PawPrint, Plus, Printer, Settings, Tags, Trash2, User
 import {
   addInventoryCategoryAction,
   addLinkedPracticeAction,
+  changeOwnPinAction,
   checkInKennelPatientAction,
   checkOutKennelPatientAction,
   copyLinkedCatalogAction,
@@ -114,7 +115,10 @@ export function ManagementDrawer({
   section,
   onClose,
   onOpen,
+  onOpenClientelle,
   canManage,
+  canAccessPrinterSettings,
+  isGeneralAdmin,
   printerStorageKey,
   dailySales,
   notifications,
@@ -147,7 +151,10 @@ export function ManagementDrawer({
   section: Section;
   onClose: () => void;
   onOpen: (section: Section) => void;
+  onOpenClientelle: () => void;
   canManage: boolean;
+  canAccessPrinterSettings: boolean;
+  isGeneralAdmin: boolean;
   printerStorageKey: string;
   selectedSaleId?: string;
   selectedClientId?: string;
@@ -415,7 +422,7 @@ export function ManagementDrawer({
           <Link href="/pos?panel=sales" onClick={() => onOpen("sales")}>Daily sales</Link>
           <Link href="/pos?panel=clients" onClick={() => onOpen("clients")}>Clients</Link>
           <Link href="/pos?panel=expenses" onClick={() => onOpen("expenses")}>Expenses</Link>
-          <Link href="/clients-onboarding">Clientelle</Link>
+          <button type="button" onClick={onOpenClientelle}>Clientelle</button>
           {canManage ? <Link href="/pos?panel=practices" onClick={() => onOpen("practices")}>Linked practices</Link> : null}
         </nav>
         <div className="management-content">
@@ -805,7 +812,33 @@ export function ManagementDrawer({
 
           {section === "settings" ? (
             <section>
-              {!canManage ? <p className="management-empty">Only a Super Admin can change practice settings.</p> : !settings ? <p className="management-empty">Practice settings are unavailable.</p> : (
+              {!settings ? <p className="management-empty">Practice settings are unavailable.</p> : isGeneralAdmin ? (
+                <>
+                  <p className="management-empty">Practice settings are read-only for general administrators.</p>
+                  <div className="management-list">
+                    <div className="management-row"><span><strong>Integration ID</strong><small>{settings.integrationId || "Not set"}</small></span></div>
+                    <div className="management-row"><span><strong>Practice name</strong><small>{settings.clinicName}</small></span></div>
+                    <div className="management-row"><span><strong>Tagline</strong><small>{settings.tagline || "Not set"}</small></span></div>
+                    <div className="management-row"><span><strong>Address</strong><small>{settings.address || "Not set"}</small></span></div>
+                    <div className="management-row"><span><strong>Phone</strong><small>{settings.phone || "Not set"}</small></span></div>
+                    <div className="management-row"><span><strong>Email</strong><small>{settings.email || "Not set"}</small></span></div>
+                    <div className="management-row"><span><strong>Currency</strong><small>{settings.currencySymbol}</small></span></div>
+                    <div className="management-row"><span><strong>Lock after</strong><small>{settings.lockTimeoutMinutes} minutes</small></span></div>
+                    <div className="management-row"><span><strong>WhatsApp receipts</strong><small>{settings.whatsappReceiptsEnabled ? "Enabled" : "Disabled"}</small></span></div>
+                    <div className="management-row"><span><strong>Receipt footer</strong><small>{settings.receiptFooter || "Not set"}</small></span></div>
+                  </div>
+                  <form action={changeOwnPinAction} className="management-form">
+                    <h3>Update your login PIN</h3>
+                    <p className="management-empty">Confirm your current PIN before choosing a new 4-digit PIN.</p>
+                    <label className="field"><span>Current PIN</span><input name="currentPin" type="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} autoComplete="current-password" required /></label>
+                    <div className="grid-2">
+                      <label className="field"><span>New PIN</span><input name="newPin" type="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} autoComplete="new-password" required /></label>
+                      <label className="field"><span>Confirm new PIN</span><input name="confirmPin" type="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} autoComplete="new-password" required /></label>
+                    </div>
+                    <button className="btn btn-primary" type="submit">Update login PIN</button>
+                  </form>
+                </>
+              ) : canManage ? (
                 <form action={saveSettingsAction} className="management-form">
                   <input type="hidden" name="returnTo" value="pos" />
                   <IntegrationIdField integrationId={settings.integrationId} />
@@ -830,7 +863,7 @@ export function ManagementDrawer({
                   <label className="field"><span>Receipt footer</span><textarea name="receiptFooter" defaultValue={settings.receiptFooter ?? ""} /></label>
                   <button className="btn btn-primary" type="submit">Save settings</button>
                 </form>
-              )}
+              ) : <p className="management-empty">Only a general administrator or Super Admin can view practice settings.</p>}
             </section>
           ) : null}
 
@@ -893,12 +926,12 @@ export function ManagementDrawer({
           ) : null}
 
           {section === "printers" ? (
-            canManage ? (
+            canAccessPrinterSettings ? (
               <>
                 <p className="management-empty">The POS receipt printer profile is saved on this device for this practice branch.</p>
                 <PrinterSetup storageKey={printerStorageKey} />
               </>
-            ) : <p className="management-empty">Only a Super Admin can configure printers.</p>
+            ) : <p className="management-empty">Only a general administrator or Super Admin can configure printers.</p>
           ) : null}
 
           {section === "sales" ? (

@@ -294,7 +294,7 @@ BEGIN
   ) THEN RAISE EXCEPTION 'Active practice staff required to adjust stock.'; END IF;
   SELECT name, cost_price, selling_price, supplier_id, branch_id
     INTO v_item_name, v_cost, v_selling, v_supplier, v_item_branch_id
-  FROM (SELECT id, organization_id, branch_id, name, cost_price, selling_price, supplier_id FROM products
+  FROM (SELECT id, organization_id, name, cost_price, selling_price, supplier_id, branch_id FROM products
         WHERE p_item_type = 'PRODUCT'
         UNION ALL
         SELECT id, organization_id, name, cost_price, selling_price, supplier_id, branch_id FROM medications
