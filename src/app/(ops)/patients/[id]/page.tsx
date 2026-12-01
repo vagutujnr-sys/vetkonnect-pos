@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ageLabel, formatDate } from "@/lib/dates";
+import { ageLabel, formatDate, formatDateTime } from "@/lib/dates";
 import { getSession } from "@/lib/session";
 import { fromDatabase, supabaseAdmin, throwDatabaseError } from "@/lib/supabase-admin";
 import { externalVaccineAction, startVisitAction } from "@/server/actions";
@@ -27,7 +27,7 @@ export default async function PatientPage({
     estimatedAge: string | null; weight: number | null; clinicalAlerts: string | null; allergies: string | null;
     patientNumber: string; status: string; colour: string | null; microchip: string | null; notes: string | null; photoPath: string | null;
   }>(patientData);
-  const [ownerResult, timelineResult, vaccinationResult, visitResult] = await Promise.all([
+  const [ownerResult, timelineResult, vaccinationResult, visitResult, audioNotesResult] = await Promise.all([
     client.from("owners").select("id,full_name,mobile").eq("organization_id", session.organizationId).eq("id", patient.ownerId).maybeSingle(),
     client.from("timeline_events").select("*").eq("organization_id", session.organizationId).eq("patient_id", patient.id)
       .order("occurred_at", { ascending: false }).limit(40),
@@ -35,8 +35,10 @@ export default async function PatientPage({
       .order("administered_at", { ascending: false }),
     client.from("visits").select("id").eq("organization_id", session.organizationId).eq("patient_id", patient.id).eq("status", "DRAFT")
       .order("updated_at", { ascending: false }).limit(1),
+    client.from("audio_notes").select("*").eq("organization_id", session.organizationId).eq("patient_id", patient.id)
+      .order("created_at", { ascending: false }).limit(30),
   ]);
-  for (const result of [ownerResult, timelineResult, vaccinationResult, visitResult]) throwDatabaseError(result.error);
+  for (const result of [ownerResult, timelineResult, vaccinationResult, visitResult, audioNotesResult]) throwDatabaseError(result.error);
   if (!ownerResult.data) notFound();
   const owner = fromDatabase<{ id: string; fullName: string; mobile: string }>(ownerResult.data);
   const timeline = fromDatabase<{
@@ -47,6 +49,22 @@ export default async function PatientPage({
     externalClinic: string | null;
   }[]>(vaccinationResult.data ?? []);
   const drafts = fromDatabase<{ id: string }[]>(visitResult.data ?? []);
+  const audioNotes = fromDatabase<{
+    id: string; branchId: string; visitId: string | null; storagePath: string | null; transcript: string | null;
+    duration: number | null; createdAt: Date;
+  }[]>(audioNotesResult.data ?? []);
+  const patientAudioNotes = await Promise.all(audioNotes.map(async (note) => {
+    const expectedPrefix = note.visitId
+      ? `${session.organizationId}/${note.branchId}/${note.visitId}/`
+      : "";
+    let audioUrl: string | null = null;
+    if (expectedPrefix && note.storagePath?.startsWith(expectedPrefix)) {
+      const { data, error } = await client.storage.from("visit-audio-notes").createSignedUrl(note.storagePath, 60 * 60);
+      if (error) throw new Error(`Could not load a patient audio note: ${error.message}`);
+      audioUrl = data.signedUrl;
+    }
+    return { ...note, audioUrl };
+  }));
   const vetIds = [...new Set(timeline.map((event) => event.veterinarianId).filter((value): value is string => Boolean(value)))];
   const { data: vetData, error: vetError } = vetIds.length
     ? await client.from("users").select("id,name").eq("organization_id", session.organizationId).in("id", vetIds)
@@ -110,7 +128,23 @@ export default async function PatientPage({
           <p><Link href={`/patients/${patient.id}/edit`}>Edit patient</Link></p>
         </div>
       ) : null}
-      {tab === "history" ? <Timeline events={timeline} vets={vets} /> : null}
+      {tab === "history" ? (
+        <div>
+          <Timeline events={timeline} vets={vets} />
+          <h2>Audio clinical notes</h2>
+          {patientAudioNotes.length ? (
+            <div className="list patient-audio-notes">
+              {patientAudioNotes.map((note) => (
+                <article key={note.id} style={{ padding: 12 }}>
+                  <p className="sub">{formatDateTime(note.createdAt)} · {note.duration ? `${Math.floor(note.duration / 60)}:${String(note.duration % 60).padStart(2, "0")}` : "Duration unavailable"}</p>
+                  {note.transcript ? <p style={{ whiteSpace: "pre-wrap" }}>{note.transcript}</p> : null}
+                  {note.audioUrl ? <audio controls preload="none" src={note.audioUrl} /> : null}
+                </article>
+              ))}
+            </div>
+          ) : <p className="sub">No audio notes saved for this patient.</p>}
+        </div>
+      ) : null}
       {tab === "vaccines" ? (
         <div>
           <div className="list">

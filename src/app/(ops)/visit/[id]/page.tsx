@@ -27,7 +27,7 @@ export default async function VisitPage({ params }: { params: Promise<{ id: stri
     redirect(sale ? `/receipts/${sale.id}` : `/patients/${visit.patientId}`);
   }
   const [patientResult, serviceLinesResult, medicationLinesResult, diagnosesResult, servicesResult,
-    suggestionsResult, methodsResult, vetsResult, settings, medicines, inventoryLotsResult] = await Promise.all([
+    suggestionsResult, methodsResult, vetsResult, settings, medicines, inventoryLotsResult, audioNotesResult] = await Promise.all([
     client.from("patients").select("*").eq("organization_id", session.organizationId).eq("id", visit.patientId).maybeSingle(),
     client.from("visit_services").select("*").eq("organization_id", session.organizationId).eq("visit_id", visit.id),
     client.from("visit_medications").select("*").eq("organization_id", session.organizationId).eq("visit_id", visit.id),
@@ -42,8 +42,10 @@ export default async function VisitPage({ params }: { params: Promise<{ id: stri
       .select("item_id,medication_batch_id,quantity_remaining,unit_selling_price,is_opening_balance,received_at")
       .eq("organization_id", session.organizationId).eq("branch_id", visit.branchId)
       .eq("item_type", "MEDICATION").gt("quantity_remaining", 0),
+    client.from("audio_notes").select("*")
+      .eq("organization_id", session.organizationId).eq("visit_id", visit.id).order("created_at", { ascending: false }),
   ]);
-  for (const result of [patientResult, serviceLinesResult, medicationLinesResult, diagnosesResult, servicesResult, suggestionsResult, methodsResult, vetsResult, inventoryLotsResult]) {
+  for (const result of [patientResult, serviceLinesResult, medicationLinesResult, diagnosesResult, servicesResult, suggestionsResult, methodsResult, vetsResult, inventoryLotsResult, audioNotesResult]) {
     throwDatabaseError(result.error);
   }
   if (!patientResult.data) notFound();
@@ -65,6 +67,25 @@ export default async function VisitPage({ params }: { params: Promise<{ id: stri
     isOpeningBalance: boolean; receivedAt: Date;
   }[]>(inventoryLotsResult.data ?? []);
   const diagnoses = fromDatabase<{ id: string; label: string }[]>(diagnosesResult.data ?? []);
+  const audioNotes = fromDatabase<{
+    id: string; storagePath: string | null; transcript: string | null; duration: number | null; createdAt: Date;
+  }[]>(audioNotesResult.data ?? []);
+  const visibleAudioNotes = await Promise.all(audioNotes.map(async (note) => {
+    const expectedPrefix = `${session.organizationId}/${visit.branchId}/${visit.id}/`;
+    let audioUrl: string | null = null;
+    if (note.storagePath?.startsWith(expectedPrefix)) {
+      const { data, error } = await client.storage.from("visit-audio-notes").createSignedUrl(note.storagePath, 60 * 60);
+      if (error) throw new Error(`Could not load a visit audio note: ${error.message}`);
+      audioUrl = data.signedUrl;
+    }
+    return {
+      id: note.id,
+      audioUrl,
+      transcript: note.transcript ?? "",
+      duration: note.duration,
+      createdAt: new Date(note.createdAt).toISOString(),
+    };
+  }));
   const services = fromDatabase<{ id: string; name: string; category: string; price: number; taxable: boolean }[]>(servicesResult.data ?? []);
   const suggestions = fromDatabase<{ serviceId: string; medicationId: string }[]>(suggestionsResult.data ?? []);
   const methods = fromDatabase<{ name: string }[]>(methodsResult.data ?? []);
@@ -75,6 +96,7 @@ export default async function VisitPage({ params }: { params: Promise<{ id: stri
       taxRate={settings?.taxRate ?? 0}
       vets={vets.map((vet) => ({ id: vet.id, name: vet.name }))}
       methods={methods.map((method) => method.name)}
+      audioNotes={visibleAudioNotes}
       services={services.map((service) => ({
         id: service.id, name: service.name, category: service.category, price: service.price, taxable: service.taxable,
       }))}

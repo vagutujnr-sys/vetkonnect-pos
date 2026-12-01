@@ -361,6 +361,8 @@ textarea { min-height: 90px; resize: vertical; }
   color: var(--muted);
   font-size: 0.82rem;
 }
+.visit-audio-notes { margin: 12px 0; }
+.visit-audio-notes audio, .patient-audio-notes audio { display: block; width: 100%; max-width: 480px; }
 .lock {
   position: fixed;
   inset: 0;

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AudioSoon } from "./AudioSoon";
+import { VisitAudioNotes } from "./VisitAudioNotes";
 import { formatMoney } from "@/lib/money";
 import {
   addDiagnosisAction,
@@ -36,6 +36,7 @@ export function VisitWizard({
   services,
   medicines,
   suggestions,
+  audioNotes,
   visit,
 }: {
   symbol: string;
@@ -45,6 +46,7 @@ export function VisitWizard({
   services: { id: string; name: string; category: string; price: number; taxable: boolean }[];
   medicines: Medicine[];
   suggestions: { serviceId: string; medicationId: string }[];
+  audioNotes: { id: string; audioUrl: string | null; transcript: string; duration: number | null; createdAt: string }[];
   visit: {
     id: string;
     step: string;
@@ -186,6 +188,16 @@ export function VisitWizard({
     else router.refresh();
   }
 
+  function appendAudioTranscript(transcript: string) {
+    const note = `Audio note:\n${transcript.trim()}`;
+    setFields((current) => ({
+      ...current,
+      clinicalNotes: current.clinicalNotes.trim()
+        ? `${current.clinicalNotes.trim()}\n\n${note}`
+        : note,
+    }));
+  }
+
   return (
     <div>
       <div className="patient-hero">
@@ -276,8 +288,8 @@ export function VisitWizard({
               </div>
               <label className="field"><span>Treatment</span><textarea value={fields.treatmentNotes} onChange={(event) => setFields({ ...fields, treatmentNotes: event.target.value })} /></label>
               <label className="field"><span>Clinical notes</span><textarea value={fields.clinicalNotes} onChange={(event) => setFields({ ...fields, clinicalNotes: event.target.value })} /></label>
+              <VisitAudioNotes visitId={visit.id} initialNotes={audioNotes} onTranscriptSaved={appendAudioTranscript} />
               <label className="field"><span>Follow-up</span><input type="date" value={fields.followUpDate} onChange={(event) => setFields({ ...fields, followUpDate: event.target.value })} /></label>
-              <AudioSoon label="Audio clinical note" />
             </>
           )}
         </div>
