@@ -214,6 +214,8 @@ export function PosScreen({
   const [catalogNotice, setCatalogNotice] = useState("");
   const [patientId, setPatientId] = useState("");
   const [ownerId, setOwnerId] = useState("");
+  const [clientPickerOpen, setClientPickerOpen] = useState(false);
+  const [clientPickerQuery, setClientPickerQuery] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
@@ -357,7 +359,7 @@ export function PosScreen({
   }, []);
 
   useEffect(() => {
-    if (!drawerOpen && !cartDrawerOpen && !customOpen && !patientNotesOpen && !expenseModalOpen && !clientelleOpen) return;
+    if (!drawerOpen && !cartDrawerOpen && !customOpen && !patientNotesOpen && !expenseModalOpen && !clientelleOpen && !clientPickerOpen) return;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setDrawerOpen(false);
@@ -365,12 +367,13 @@ export function PosScreen({
         setCustomOpen(false);
         setPatientNotesOpen(false);
         setClientelleOpen(false);
+        setClientPickerOpen(false);
         if (!expenseBusy) setExpenseModalOpen(false);
       }
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [cartDrawerOpen, clientelleOpen, customOpen, drawerOpen, expenseBusy, expenseModalOpen, patientNotesOpen]);
+  }, [cartDrawerOpen, clientelleOpen, clientPickerOpen, customOpen, drawerOpen, expenseBusy, expenseModalOpen, patientNotesOpen]);
 
   useEffect(() => {
     if (category !== "ALL" && category !== "SERVICES" && !categories.some((item) => item.value === category)) {
@@ -750,6 +753,11 @@ export function PosScreen({
   }
 
   const cartCount = cart.reduce((count, line) => count + line.quantity, 0);
+  const selectedOwner = management.owners.find((owner) => owner.id === ownerId);
+  const filteredClientOptions = management.owners.filter((owner) => {
+    const filter = clientPickerQuery.trim().toLowerCase();
+    return !filter || `${owner.fullName} ${owner.mobile ?? ""}`.toLowerCase().includes(filter);
+  });
   return (
     <div className="pos-screen">
       {canManage && saleToast ? (
@@ -962,29 +970,80 @@ export function PosScreen({
                 <h2>Order details</h2>
                 <button type="button" aria-label="Close cart details" onClick={() => setCartDrawerOpen(false)}><X size={21} /></button>
               </header>
-              <label className="pos-pet-select">
-                <span>Client</span>
-                <select value={ownerId} onChange={(event) => {
-                  const nextOwnerId = event.target.value;
-                  setOwnerId(nextOwnerId);
-                  if (patientId && nextOwnerId && patients.find((patient) => patient.id === patientId)?.ownerId !== nextOwnerId) {
-                    setPatientId("");
+              <div className="pos-client-pet-row">
+                <div className="pos-client-picker" onBlur={(event) => {
+                  const nextFocus = event.relatedTarget;
+                  if (!(nextFocus instanceof Node) || !event.currentTarget.contains(nextFocus)) {
+                    setClientPickerOpen(false);
                   }
                 }}>
-                  <option value="">Walk-in / no client</option>
-                  {management.owners.map((owner) => <option key={owner.id} value={owner.id}>{owner.fullName}{owner.mobile ? ` · ${owner.mobile}` : ""}</option>)}
-                </select>
-              </label>
-              <div className="pos-pet-row">
-                <label className="pos-pet-select">
-                  <span>Pet info</span>
-                  <select value={patientId} onChange={(event) => {
+                  <button
+                    type="button"
+                    className="pos-client-picker-trigger"
+                    aria-label={selectedOwner ? `Client: ${selectedOwner.fullName}. Change client` : "Choose client"}
+                    aria-expanded={clientPickerOpen}
+                    aria-haspopup="dialog"
+                    onClick={() => {
+                      setClientPickerQuery("");
+                      setClientPickerOpen((open) => !open);
+                    }}
+                  >
+                    <UserRound size={17} aria-hidden="true" />
+                    <span>{selectedOwner?.fullName ?? "Walk-in"}</span>
+                  </button>
+                  {clientPickerOpen ? (
+                    <div className="pos-client-picker-popover" role="dialog" aria-label="Choose a client">
+                      <input
+                        type="search"
+                        value={clientPickerQuery}
+                        onChange={(event) => setClientPickerQuery(event.target.value)}
+                        placeholder="Search clients"
+                        aria-label="Search clients"
+                      />
+                      <div className="pos-client-picker-options" role="listbox" aria-label="Clients">
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={!ownerId}
+                          onClick={() => {
+                            setOwnerId("");
+                            setPatientId("");
+                            setClientPickerOpen(false);
+                          }}
+                        >
+                          Walk-in / no client
+                        </button>
+                        {filteredClientOptions.map((owner) => (
+                          <button
+                            key={owner.id}
+                            type="button"
+                            role="option"
+                            aria-selected={ownerId === owner.id}
+                            onClick={() => {
+                              setOwnerId(owner.id);
+                              if (patientId && patients.find((patient) => patient.id === patientId)?.ownerId !== owner.id) {
+                                setPatientId("");
+                              }
+                              setClientPickerOpen(false);
+                            }}
+                          >
+                            <span>{owner.fullName}</span>
+                            {owner.mobile ? <small>{owner.mobile}</small> : null}
+                          </button>
+                        ))}
+                        {!filteredClientOptions.length ? <p className="pos-client-picker-empty">No matching clients.</p> : null}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+                <label className="pos-pet-select pos-pet-inline-select">
+                  <select value={patientId} aria-label="Select pet" onChange={(event) => {
                     const nextPatientId = event.target.value;
                     setPatientId(nextPatientId);
                     const nextPatient = patients.find((patient) => patient.id === nextPatientId);
                     if (nextPatient?.ownerId) setOwnerId(nextPatient.ownerId);
                   }}>
-                    <option value="">Walk-in / no patient</option>
+                    <option value="">Select pet</option>
                     {patients.filter((patient) => !ownerId || patient.ownerId === ownerId).map((patient) => <option key={patient.id} value={patient.id}>{patient.label}</option>)}
                   </select>
                 </label>
@@ -998,7 +1057,6 @@ export function PosScreen({
                     onClick={() => { setPatientNoteError(""); setPatientNotesOpen(true); }}
                   >
                     <FileText size={14} aria-hidden="true" />
-                    <span>Notes</span>
                   </button>
                 ) : null}
               </div>

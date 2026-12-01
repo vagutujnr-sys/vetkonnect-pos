@@ -903,9 +903,21 @@ a.management-row:hover { background: #f6faf5; }
 .pos-pet-select { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid #c7d8c8; border-radius: 6px; background: #eef5ec; }
 .pos-pet-select > span { font-size: 0.77rem; font-weight: 700; }
 .pos-pet-select select { min-height: 38px; padding: 5px 8px; border-color: #d6e2d4; font-size: 0.8rem; }
-.pos-pet-row { display: flex; align-items: flex-end; gap: 6px; }
-.pos-pet-row .pos-pet-select { flex: 1; min-width: 0; }
-.pos-patient-notes-button { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 4px; min-height: 32px; margin-bottom: 10px; padding: 0 8px; border: 1px solid #d6e2d4; border-radius: 6px; background: white; color: var(--brand-dark); font-size: 0.7rem; font-weight: 650; }
+.pos-client-pet-row { position: relative; z-index: 2; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr) 40px; align-items: center; gap: 6px; }
+.pos-client-picker { position: relative; min-width: 0; }
+.pos-client-picker-trigger { display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; min-height: 42px; padding: 0 9px; border: 1px solid #d6e2d4; border-radius: 7px; background: white; color: var(--brand-dark); font-size: 0.76rem; font-weight: 650; text-align: left; }
+.pos-client-picker-trigger svg { flex: none; }
+.pos-client-picker-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pos-client-picker-popover { position: absolute; top: calc(100% + 6px); left: 0; z-index: 110; display: grid; gap: 8px; width: min(340px, calc(100vw - 32px)); max-height: min(55dvh, 420px); padding: 10px; border: 1px solid #dce5dc; border-radius: 10px; background: white; box-shadow: 0 10px 28px rgba(20, 40, 26, 0.2); }
+.pos-client-picker-popover > input { min-height: 40px; padding: 0 10px; border: 1px solid #dce5dc; border-radius: 7px; }
+.pos-client-picker-options { display: grid; gap: 3px; min-height: 0; overflow-y: auto; }
+.pos-client-picker-options button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 40px; padding: 7px 9px; border: 0; border-radius: 6px; background: white; color: var(--ink); font-size: 0.78rem; text-align: left; }
+.pos-client-picker-options button[aria-selected="true"], .pos-client-picker-options button:hover { background: var(--brand-soft); color: var(--brand-dark); }
+.pos-client-picker-options small { color: var(--muted); font-size: 0.68rem; }
+.pos-client-picker-empty { margin: 8px; color: var(--muted); font-size: 0.76rem; }
+.pos-pet-select.pos-pet-inline-select { min-width: 0; padding: 0; border: 0; background: transparent; }
+.pos-pet-inline-select select { width: 100%; min-width: 0; min-height: 42px; padding: 4px 24px 4px 8px; border: 1px solid #d6e2d4; border-radius: 7px; background: white; font-size: 0.76rem; }
+.pos-patient-notes-button { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 40px; min-height: 42px; margin: 0; padding: 0; border: 1px solid #d6e2d4; border-radius: 7px; background: white; color: var(--brand-dark); }
 .pos-patient-notes-button:disabled { color: #8a948b; cursor: not-allowed; }
 .pos-cart-details, .pos-cart-details-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .pos-mobile-drawer-head { display: none; }
@@ -1236,6 +1248,11 @@ a.management-row:hover { background: #f6faf5; }
   .pos-pet-select { gap: 5px; padding: 11px 12px; border-color: #e2e8df; border-radius: 8px; background: #f8faf7; }
   .pos-pet-select > span { color: #667168; font-size: 0.72rem; }
   .pos-pet-select select { border-color: #e3e8e1; border-radius: 6px; background: white; }
+  .pos-client-pet-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 42px; gap: 6px; }
+  .pos-client-picker-trigger, .pos-pet-inline-select select, .pos-patient-notes-button { min-height: 44px; }
+  .pos-pet-select.pos-pet-inline-select { padding: 0; border: 0; background: transparent; }
+  .pos-pet-inline-select select { padding-right: 22px; }
+  .pos-patient-notes-button { width: 42px; }
   .pos-cart-details-panel { gap: 10px; }
   .pos-cart-lines { padding: 2px 3px 4px 0; }
   .cart-line { gap: 12px; padding: 13px 0; border-color: #edf0eb; }
