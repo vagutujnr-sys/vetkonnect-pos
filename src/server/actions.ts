@@ -1088,9 +1088,7 @@ export async function saveVisitAction(input: {
 
 export async function savePatientPosNoteAction(input: {
   patientId: string;
-  notes?: string;
-  recommendation?: string;
-  prescription?: string;
+  notes: string;
 }) {
   const user = await actor();
   try {

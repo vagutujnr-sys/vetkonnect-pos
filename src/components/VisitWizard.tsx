@@ -188,16 +188,6 @@ export function VisitWizard({
     else router.refresh();
   }
 
-  function appendAudioTranscript(transcript: string) {
-    const note = `Audio note:\n${transcript.trim()}`;
-    setFields((current) => ({
-      ...current,
-      clinicalNotes: current.clinicalNotes.trim()
-        ? `${current.clinicalNotes.trim()}\n\n${note}`
-        : note,
-    }));
-  }
-
   return (
     <div>
       <div className="patient-hero">
@@ -288,7 +278,12 @@ export function VisitWizard({
               </div>
               <label className="field"><span>Treatment</span><textarea value={fields.treatmentNotes} onChange={(event) => setFields({ ...fields, treatmentNotes: event.target.value })} /></label>
               <label className="field"><span>Clinical notes</span><textarea value={fields.clinicalNotes} onChange={(event) => setFields({ ...fields, clinicalNotes: event.target.value })} /></label>
-              <VisitAudioNotes visitId={visit.id} initialNotes={audioNotes} onTranscriptSaved={appendAudioTranscript} />
+              <VisitAudioNotes
+                visitId={visit.id}
+                initialNotes={audioNotes}
+                transcript={fields.clinicalNotes}
+                onTranscriptChange={(clinicalNotes) => setFields({ ...fields, clinicalNotes })}
+              />
               <label className="field"><span>Follow-up</span><input type="date" value={fields.followUpDate} onChange={(event) => setFields({ ...fields, followUpDate: event.target.value })} /></label>
             </>
           )}

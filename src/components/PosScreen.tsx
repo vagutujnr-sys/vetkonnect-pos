@@ -14,6 +14,7 @@ import type { EscPosReceipt } from "@/lib/print/escpos-builder";
 import { LocalStatus } from "./LocalStatus";
 import { ManagementDrawer } from "./ManagementDrawer";
 import { ClientsOnboardingForm } from "./ClientsOnboardingForm";
+import { VisitAudioNotes } from "./VisitAudioNotes";
 
 type Item = {
   key: string;
@@ -78,6 +79,10 @@ function priceForQuantity(tiers: PriceTier[] | undefined, quantity: number, fall
   }
   if (remaining > 0) throw new Error("Not enough priced stock is available. Refresh inventory and try again.");
   return roundMoney(total);
+}
+
+function normalizeCatalogText(value: string) {
+  return value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
 type PosCategory = { value: string; label: string };
@@ -221,12 +226,10 @@ export function PosScreen({
   const [customOpen, setCustomOpen] = useState(false);
   const [patientNotesOpen, setPatientNotesOpen] = useState(false);
   const [patientNoteBusy, setPatientNoteBusy] = useState(false);
+  const [patientRecording, setPatientRecording] = useState(false);
+  const [patientAudioPending, setPatientAudioPending] = useState(false);
   const [patientNoteError, setPatientNoteError] = useState("");
   const [patientNoteText, setPatientNoteText] = useState("");
-  const [patientRecommendation, setPatientRecommendation] = useState("");
-  const [patientPrescription, setPatientPrescription] = useState("");
-  const [recommendationPrice, setRecommendationPrice] = useState("");
-  const [recommendationItemName, setRecommendationItemName] = useState("");
   const [method, setMethod] = useState(methods.includes("Cash") ? "Cash" : methods.find((item) => item !== "VKWallet") ?? "Cash");
   const [received, setReceived] = useState("");
   const [reference, setReference] = useState("");
@@ -401,6 +404,23 @@ export function PosScreen({
       return a.name.localeCompare(b.name);
     });
   }, [catalogPopularity, catalogSort, category, items, query]);
+  const noteItemMatches = useMemo(() => {
+    const note = ` ${normalizeCatalogText(patientNoteText)} `;
+    if (!patientNotesOpen || !patientNoteText.trim()) return [];
+    return items.filter((item) => {
+      if (item.itemType === "SERVICE") return false;
+      const aliases = item.itemType === "MEDICATION"
+        ? [item.name, item.printName, item.genericName, ...(item.searchTags ?? [])]
+        : [item.name, item.printName, item.brand, ...(item.searchTags ?? [])];
+      const hasExactMention = aliases
+        .filter((alias): alias is string => Boolean(alias))
+        .map(normalizeCatalogText)
+        .filter((alias) => alias.length >= 4)
+        .some((alias) => note.includes(` ${alias} `));
+      if (!hasExactMention || (item.stockOnHand ?? 0) <= 0) return false;
+      return item.itemType !== "MEDICATION" || Boolean(item.batches?.some((batch) => !batch.expired && batch.onHand > 0));
+    }).slice(0, 8);
+  }, [items, patientNoteText, patientNotesOpen]);
 
   const pageCount = Math.max(1, Math.ceil(results.length / 8));
   const activePage = Math.min(page, pageCount - 1);
@@ -553,7 +573,7 @@ export function PosScreen({
     });
   }
 
-  function add(item: Item) {
+  function add(item: Item, fromNote = false) {
     setError("");
     setSaleError("");
     setSaleMessage("");
@@ -598,7 +618,7 @@ export function PosScreen({
           },
         ];
       });
-      trackSearchSelection(item);
+      if (!fromNote) trackSearchSelection(item);
       return;
     }
     if (item.itemType === "PRODUCT") {
@@ -631,7 +651,7 @@ export function PosScreen({
           quantity: 1, max, pricingTiers,
         }];
       });
-      trackSearchSelection(item);
+      if (!fromNote) trackSearchSelection(item);
       return;
     }
     setCart((lines) => {
@@ -642,7 +662,7 @@ export function PosScreen({
         price: item.price, quantity: 1, taxable: item.taxable,
       }];
     });
-    trackSearchSelection(item);
+    if (!fromNote) trackSearchSelection(item);
   }
 
   function addCustom() {
@@ -680,50 +700,19 @@ export function PosScreen({
       setPatientNoteError("Select a patient first.");
       return;
     }
-    const fee = recommendationPrice.trim() ? Number(recommendationPrice) : null;
-    if (fee !== null && (!Number.isFinite(fee) || fee < 0)) {
-      setPatientNoteError("Enter a valid recommendation price.");
-      return;
-    }
-    if (fee !== null && !recommendationItemName.trim() && !patientRecommendation.trim()) {
-      setPatientNoteError("Name the price item or add a treatment recommendation.");
-      return;
-    }
-
     setPatientNoteBusy(true);
     setPatientNoteError("");
     try {
       const result = await savePatientPosNoteAction({
         patientId,
         notes: patientNoteText,
-        recommendation: patientRecommendation,
-        prescription: patientPrescription,
       });
       if (!result.ok) {
         setPatientNoteError(result.error);
         return;
       }
-      if (fee !== null) {
-        const name = recommendationItemName.trim() || patientRecommendation.trim().slice(0, 100);
-        setCart((lines) => [
-          ...lines,
-          {
-            key: `recommendation-${result.noteId}`,
-            itemType: "CUSTOM",
-            itemId: "",
-            name,
-            price: fee,
-            quantity: 1,
-          },
-        ]);
-      }
       setPatientNoteText("");
-      setPatientRecommendation("");
-      setPatientPrescription("");
-      setRecommendationPrice("");
-      setRecommendationItemName("");
       setPatientNotesOpen(false);
-      setCartDrawerOpen(true);
     } catch (saveError) {
       setPatientNoteError(saveError instanceof Error ? saveError.message : "Could not save the patient note.");
     } finally {
@@ -1150,25 +1139,64 @@ export function PosScreen({
         </div>
       ) : null}
       {patientNotesOpen && patientId ? (
-        <div className="pos-sheet-overlay" onClick={() => { if (!patientNoteBusy) setPatientNotesOpen(false); }}>
+        <div className="pos-sheet-overlay" onClick={() => {
+          if (!patientNoteBusy && !patientRecording && !patientAudioPending) setPatientNotesOpen(false);
+        }}>
           <section className="pos-custom-sheet pos-patient-note-sheet" role="dialog" aria-modal="true" aria-labelledby="pos-patient-note-title" onClick={(event) => event.stopPropagation()}>
             <header className="pos-mobile-drawer-head">
               <div>
                 <h2 id="pos-patient-note-title">Patient notes</h2>
                 <p className="row-meta">{patients.find((patient) => patient.id === patientId)?.label}</p>
               </div>
-              <button type="button" aria-label="Close patient notes" disabled={patientNoteBusy} onClick={() => setPatientNotesOpen(false)}><X size={21} /></button>
+              <button
+                type="button"
+                aria-label="Close patient notes"
+                disabled={patientNoteBusy || patientRecording || patientAudioPending}
+                onClick={() => setPatientNotesOpen(false)}
+              ><X size={21} /></button>
             </header>
             {patientNoteError ? <p className="banner danger" role="alert">{patientNoteError}</p> : null}
-            <label className="field"><span>Clinical notes</span><textarea value={patientNoteText} onChange={(event) => setPatientNoteText(event.target.value)} maxLength={4000} /></label>
-            <label className="field"><span>Treatment recommendation</span><textarea value={patientRecommendation} onChange={(event) => setPatientRecommendation(event.target.value)} maxLength={4000} /></label>
-            <label className="field"><span>Prescription guidance</span><textarea value={patientPrescription} onChange={(event) => setPatientPrescription(event.target.value)} maxLength={4000} /></label>
+            <label className="field"><span>Clinical note and transcript</span><textarea value={patientNoteText} onChange={(event) => setPatientNoteText(event.target.value)} maxLength={20000} /></label>
+            <VisitAudioNotes
+              visitId={null}
+              patientId={patientId}
+              initialNotes={[]}
+              transcript={patientNoteText}
+              onTranscriptChange={setPatientNoteText}
+              onRecordingChange={setPatientRecording}
+              onAudioPendingChange={setPatientAudioPending}
+            />
+            {noteItemMatches.length ? (
+              <section className="pos-note-matches" aria-label="Catalog matches">
+                <h3>Catalog matches mentioned</h3>
+                <p className="sub">Review each match before adding it. Medication quantities start at one and available batches are chosen by the POS.</p>
+                {noteItemMatches.map((item) => {
+                  const alreadyInCart = cart.some((line) => line.itemId === item.itemId && line.itemType === item.itemType);
+                  return (
+                    <div className="row" key={`${item.itemType}:${item.itemId}`}>
+                      <span className="stack">
+                        <span className="row-title">{item.name}</span>
+                        <span className="row-meta">{item.itemType === "MEDICATION" ? "Medication" : "Product"} · {item.detail}</span>
+                      </span>
+                      <button className="btn" type="button" disabled={alreadyInCart} onClick={() => add(item, true)}>
+                        {alreadyInCart ? "In cart" : "Add"}
+                      </button>
+                    </div>
+                  );
+                })}
+              </section>
+            ) : patientNoteText.trim() ? (
+              <p className="sub">No exact in-stock medication or product names matched this note. Search the catalog manually if needed.</p>
+            ) : null}
             <Link className="receipt-format-link" href={`/prescriptions/new?patientId=${patientId}`} target="_blank">Create a formal prescription</Link>
-            <h3>Optional POS charge</h3>
-            <label className="field"><span>Price item name</span><input value={recommendationItemName} onChange={(event) => setRecommendationItemName(event.target.value)} placeholder="Uses treatment recommendation if blank" /></label>
-            <label className="field"><span>Price</span><input type="number" inputMode="decimal" min="0" step="0.01" value={recommendationPrice} onChange={(event) => setRecommendationPrice(event.target.value)} /></label>
-            <button type="button" className="btn btn-primary btn-block" disabled={patientNoteBusy} onClick={() => void savePatientNote()}>
-              {patientNoteBusy ? "Saving…" : recommendationPrice ? "Save note and add charge to cart" : "Save note"}
+            {patientAudioPending ? <p className="sub">Save or discard the recording before submitting this note.</p> : null}
+            <button
+              type="button"
+              className="btn btn-primary btn-block"
+              disabled={patientNoteBusy || patientRecording || patientAudioPending}
+              onClick={() => void savePatientNote()}
+            >
+              {patientNoteBusy ? "Saving…" : "Save clinical note"}
             </button>
           </section>
         </div>

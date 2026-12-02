@@ -55,19 +55,28 @@ function speechErrorMessage(error: string) {
 
 export function VisitAudioNotes({
   visitId,
+  patientId,
   initialNotes,
+  transcript,
+  onTranscriptChange,
   onTranscriptSaved,
+  onRecordingChange,
+  onAudioPendingChange,
 }: {
-  visitId: string;
+  visitId: string | null;
+  patientId?: string;
   initialNotes: AudioNote[];
-  onTranscriptSaved: (transcript: string) => void;
+  transcript: string;
+  onTranscriptChange: (transcript: string) => void;
+  onTranscriptSaved?: (transcript: string) => void;
+  onRecordingChange?: (recording: boolean) => void;
+  onAudioPendingChange?: (pending: boolean) => void;
 }) {
   const [notes, setNotes] = useState(initialNotes);
   const [recording, setRecording] = useState(false);
   const [saving, setSaving] = useState(false);
   const [consent, setConsent] = useState(false);
   const [elapsed, setElapsed] = useState(0);
-  const [transcript, setTranscript] = useState("");
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [duration, setDuration] = useState(0);
@@ -77,6 +86,29 @@ export function VisitAudioNotes({
   const recognition = useRef<SpeechRecognitionLike | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const startedAt = useRef(0);
+  const transcriptRef = useRef(transcript);
+  const transcriptBase = useRef("");
+
+  useEffect(() => {
+    if (!patientId) return;
+    let active = true;
+    void fetch(`/api/patients/${encodeURIComponent(patientId)}/audio-notes`)
+      .then(async (response) => {
+        const result = await response.json() as { error?: string; notes?: AudioNote[] };
+        if (!response.ok || !result.notes) throw new Error(result.error || "Could not load patient audio notes.");
+        if (active) setNotes(result.notes);
+      })
+      .catch((loadError: unknown) => {
+        if (active) setError(loadError instanceof Error ? loadError.message : "Could not load patient audio notes.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [patientId]);
+
+  useEffect(() => {
+    transcriptRef.current = transcript;
+  }, [transcript]);
 
   useEffect(() => {
     if (!audioBlob) {
@@ -129,12 +161,16 @@ export function VisitAudioNotes({
   async function startRecording() {
     setError("");
     setNotice("");
+    if (audioBlob) {
+      setError("Save or discard the current recording before starting another.");
+      return;
+    }
     if (!consent) {
       setError("Confirm that the client or guardian has agreed to recording and browser speech recognition.");
       return;
     }
-    setTranscript("");
     setAudioBlob(null);
+    onAudioPendingChange?.(false);
     setDuration(0);
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       setError("Audio recording is not supported in this browser. Try a current version of Chrome, Edge, or Safari.");
@@ -160,6 +196,8 @@ export function VisitAudioNotes({
       recorder.onstop = () => {
         const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
         setAudioBlob(blob);
+        onRecordingChange?.(false);
+        onAudioPendingChange?.(true);
         const seconds = Math.min(MAX_DURATION_SECONDS, Math.max(1, Math.round((Date.now() - startedAt.current) / 1000)));
         setDuration(seconds);
         releaseMicrophone();
@@ -175,11 +213,15 @@ export function VisitAudioNotes({
         speech.lang = navigator.language || "en";
         speech.onresult = (event) => {
           restartAttempts = 0;
-          setTranscript(Array.from(event.results).map((result) => result[0]?.transcript ?? "").join(" ").trim());
+          const spokenText = Array.from(event.results).map((result) => result[0]?.transcript ?? "").join(" ").trim();
+          const nextTranscript = [transcriptBase.current, spokenText].filter(Boolean).join("\n");
+          transcriptRef.current = nextTranscript;
+          onTranscriptChange(nextTranscript);
         };
         speech.onerror = (event) => setNotice(speechErrorMessage(event.error));
         speech.onend = () => {
           if (mediaRecorder.current?.state !== "recording" || recognition.current !== speech) return;
+          transcriptBase.current = transcriptRef.current.trim();
           restartAttempts += 1;
           if (restartAttempts > 3) {
             setNotice("Browser speech recognition stopped. Type or edit the transcript before saving.");
@@ -201,6 +243,7 @@ export function VisitAudioNotes({
       }
 
       startedAt.current = Date.now();
+      transcriptBase.current = transcriptRef.current.trim();
       setElapsed(0);
       recorder.start();
       try {
@@ -210,8 +253,10 @@ export function VisitAudioNotes({
         setNotice("Automatic speech recognition could not start. You can type the transcript manually.");
       }
       setRecording(true);
+      onRecordingChange?.(true);
     } catch (recordingError) {
       releaseMicrophone();
+      onRecordingChange?.(false);
       setError(recordingError instanceof Error && recordingError.name === "NotAllowedError"
         ? "Microphone access was denied. Allow microphone access in your browser settings and try again."
         : "Could not start recording. Check microphone access and try again.");
@@ -227,6 +272,7 @@ export function VisitAudioNotes({
     }
     recognition.current = null;
     setRecording(false);
+    onRecordingChange?.(false);
   }
 
   async function saveRecording() {
@@ -238,6 +284,10 @@ export function VisitAudioNotes({
     }
     if (!text) {
       setError("Add or transcribe the note text before saving.");
+      return;
+    }
+    if (!visitId && !patientId) {
+      setError("This audio note is not attached to a patient or visit.");
       return;
     }
     if (duration > MAX_DURATION_SECONDS) {
@@ -256,7 +306,10 @@ export function VisitAudioNotes({
       form.append("audio", audioBlob, `visit-note.${extension}`);
       form.append("transcript", text);
       form.append("duration", String(duration));
-      const response = await fetch(`/api/visits/${encodeURIComponent(visitId)}/audio-notes`, {
+      const endpoint = visitId
+        ? `/api/visits/${encodeURIComponent(visitId)}/audio-notes`
+        : `/api/patients/${encodeURIComponent(patientId!)}/audio-notes`;
+      const response = await fetch(endpoint, {
         method: "POST",
         body: form,
       });
@@ -264,9 +317,9 @@ export function VisitAudioNotes({
       if (!response.ok || !result.note) throw new Error(result.error || "Could not save the audio note.");
       const savedNote = result.note;
       setNotes((current) => [savedNote, ...current]);
-      onTranscriptSaved(text);
+      onTranscriptSaved?.(text);
       setAudioBlob(null);
-      setTranscript("");
+      onAudioPendingChange?.(false);
       setDuration(0);
       setConsent(false);
       if (!result.note.audioUrl) {
@@ -282,7 +335,7 @@ export function VisitAudioNotes({
   return (
     <section className="visit-audio-notes" aria-label="Audio clinical notes">
       <p className="sub">
-        Record a clinical note and review its transcript before saving. Browser speech recognition may send audio to the browser&apos;s speech service. The recording and transcript are stored on this practice&apos;s private server storage.
+        Record into the clinical-notes field above. Browser speech recognition may send audio to the browser&apos;s speech service; the saved recording is stored in this practice&apos;s private storage.
       </p>
       {error ? <p className="banner danger" role="alert">{error}</p> : null}
       {notice ? <p className="banner" role="status">{notice}</p> : null}
@@ -310,18 +363,14 @@ export function VisitAudioNotes({
       ) : null}
       {(recording || audioBlob) ? (
         <>
-          <label className="field">
-            <span>Review or edit transcript</span>
-            <textarea value={transcript} onChange={(event) => setTranscript(event.target.value)} />
-          </label>
           {!recording && audioBlob ? (
             <div className="btn-row">
               <button className="btn btn-primary" type="button" disabled={saving} onClick={() => void saveRecording()}>
-                {saving ? "Saving…" : "Save audio note"}
+                {saving ? "Saving…" : "Save recording"}
               </button>
               <button className="btn" type="button" disabled={saving} onClick={() => {
                 setAudioBlob(null);
-                setTranscript("");
+                onAudioPendingChange?.(false);
                 setDuration(0);
               }}>Discard</button>
             </div>

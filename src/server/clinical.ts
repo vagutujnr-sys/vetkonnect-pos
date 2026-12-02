@@ -186,7 +186,7 @@ export async function savePatientPhoto(actor: Actor, patientId: string, relative
 
 export async function savePatientPosNote(
   actor: Actor,
-  input: { patientId: string; notes?: string; recommendation?: string; prescription?: string },
+  input: { patientId: string; notes: string },
 ) {
   if (actor.role !== "VET" && actor.role !== "SUPER_ADMIN") {
     throw new Error("Only a veterinarian can add clinical notes.");
@@ -197,15 +197,9 @@ export async function savePatientPosNote(
     input.patientId,
   );
   if (!patient || patient.status === "DECEASED") throw new Error("Choose an active patient.");
-  const sections = [
-    ["Clinical notes", input.notes?.trim()],
-    ["Treatment recommendation", input.recommendation?.trim()],
-    ["Prescription guidance", input.prescription?.trim()],
-  ].filter((section): section is [string, string] => Boolean(section[1]));
-  if (!sections.length) throw new Error("Add a clinical note, recommendation, or prescription guidance.");
-  if (sections.some(([, content]) => content.length > 4000)) {
-    throw new Error("Each note section must be 4,000 characters or fewer.");
-  }
+  const notes = input.notes.trim();
+  if (!notes) throw new Error("Add a clinical note before saving.");
+  if (notes.length > 20_000) throw new Error("Clinical notes must be 20,000 characters or fewer.");
   const event = await insertRow<{ id: string }>("timeline_events", {
     id: id(),
     organizationId: actor.organizationId,
@@ -213,7 +207,7 @@ export async function savePatientPosNote(
     visitId: null,
     eventType: "CLINICAL_NOTE",
     title: "POS clinical note",
-    summary: sections.map(([label, content]) => `${label}:\n${content}`).join("\n\n"),
+    summary: notes,
     occurredAt: new Date(),
     veterinarianId: actor.id,
     relatedType: "Patient",
