@@ -75,15 +75,14 @@ export async function receiveProduct(
 export async function adjustStock(
   actor: Actor,
   input: {
-    itemType: "MEDICATION" | "PRODUCT"; itemId: string; batchId?: string | null; actual: number; reason: string;
+    itemType: "MEDICATION" | "PRODUCT"; itemId: string; batchId?: string | null; actual: number; reason?: string;
   },
 ) {
   if (actor.role !== "VET" && actor.role !== "SUPER_ADMIN") throw new Error("Stock taking is done by a veterinarian.");
   if (input.itemType !== "MEDICATION" && input.itemType !== "PRODUCT") throw new Error("Choose a valid stock item.");
   if (!Number.isFinite(input.actual) || input.actual < 0) throw new Error("Enter a valid actual quantity.");
   if (!input.itemId.trim()) throw new Error("Choose a stock item.");
-  const reason = input.reason.trim();
-  if (!reason) throw new Error("Enter a reason for the variance.");
+  const reason = input.reason?.trim() || "Stock quantity adjustment";
   if (input.itemType === "MEDICATION" && !input.batchId) throw new Error("Choose a batch.");
   const { data, error } = await supabaseAdmin().rpc("adjust_inventory_lot_stock", {
     p_organization_id: actor.organizationId,

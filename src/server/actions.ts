@@ -45,7 +45,7 @@ import {
   updateOwner,
   updatePatient,
 } from "./clinical";
-import { commitSale, refundSale } from "./commerce";
+import { commitSale, refundSale, type SaleLine } from "./commerce";
 import { adjustStock, receiveMedication, receiveProduct } from "./inventory";
 import { checkInKennelPatient, checkOutKennelPatient } from "./kennel";
 import { checkSupabaseConnection } from "./sync";
@@ -1200,6 +1200,7 @@ export async function checkoutAction(input: {
     quantity: number;
     name?: string;
     unitPrice?: number;
+    unitPriceOverride?: number;
   }[];
   method: string;
   received?: number | null;
@@ -1209,6 +1210,17 @@ export async function checkoutAction(input: {
   const user = await actor();
   try {
     const custom = input.lines.filter((line) => line.itemType === "CUSTOM");
+    const hasTreatmentPriceOverrides = input.lines.some((line) => line.unitPriceOverride != null);
+    if (hasTreatmentPriceOverrides && user.role !== "VET" && user.role !== "SUPER_ADMIN") {
+      return { ok: false as const, error: "Only a veterinarian or Super Admin can adjust a Treatment total." };
+    }
+    if (input.lines.some((line) => line.unitPriceOverride != null &&
+      (!Number.isFinite(line.unitPriceOverride) || line.unitPriceOverride < 0))) {
+      return { ok: false as const, error: "Treatment item prices must be valid non-negative amounts." };
+    }
+    if (input.lines.some((line) => line.itemType === "CUSTOM" && line.unitPriceOverride != null)) {
+      return { ok: false as const, error: "Only injection items in a Treatment bundle can have adjusted prices." };
+    }
     if (custom.length && user.role !== "VET" && user.role !== "SUPER_ADMIN") {
       return { ok: false as const, error: "Only a veterinarian can add a custom consult." };
     }
@@ -1216,7 +1228,7 @@ export async function checkoutAction(input: {
       if (!line.name?.trim()) return { ok: false as const, error: "Name the custom consult." };
       if (line.unitPrice == null || line.unitPrice < 0) return { ok: false as const, error: "Enter the consult fee." };
     }
-    const catalog = await buildDirectSaleLines(
+    const resolvedCatalog = await buildDirectSaleLines(
       input.lines
         .filter((line) => line.itemType !== "CUSTOM")
         .map((line) => ({
@@ -1224,8 +1236,34 @@ export async function checkoutAction(input: {
           itemId: line.itemId || "",
           batchId: line.batchId,
           quantity: line.quantity,
+          unitPriceOverride: line.unitPriceOverride,
         })),
     );
+    if (hasTreatmentPriceOverrides) {
+      const injectionLines = resolvedCatalog.filter((line) =>
+        (line.itemType === "MEDICATION" || line.itemType === "PRODUCT") &&
+        [line.name, line.printName ?? ""].some((name) => name.trim().toUpperCase().startsWith("INJ-")),
+      );
+      const distinctInjectionItems = new Set(injectionLines.map((line) => `${line.itemType}:${line.itemId}`));
+      const hasConsultation = [...resolvedCatalog, ...custom].some((line) =>
+        (line.itemType === "SERVICE" || line.itemType === "CUSTOM") &&
+        /\bconsultation\b/i.test(`${line.name} ${"printName" in line ? line.printName ?? "" : ""}`),
+      );
+      if (!hasConsultation || distinctInjectionItems.size < 2) {
+        return { ok: false as const, error: "A Treatment total can only be adjusted when a consultation and multiple INJ- items are in the cart." };
+      }
+    }
+    const catalog: SaleLine[] = resolvedCatalog.map((line) => ({
+      itemType: line.itemType,
+      itemId: line.itemId,
+      batchId: line.batchId,
+      name: line.name,
+      quantity: line.quantity,
+      unitPrice: line.unitPrice,
+      unitCostPrice: line.unitCostPrice,
+      useLotPrice: line.useLotPrice,
+      skipStock: line.skipStock,
+    }));
     const lines = [
       ...catalog,
       ...custom.map((line) => ({
@@ -1485,7 +1523,7 @@ export async function stockTakeAction(input: {
   itemId: string;
   batchId?: string | null;
   actual: number;
-  reason: string;
+  reason?: string;
 }) {
   const user = await actor();
   try {

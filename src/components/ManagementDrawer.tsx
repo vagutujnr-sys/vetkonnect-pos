@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Boxes, PawPrint, Plus, Printer, Settings, Tags, Trash2, UsersRound, X } from "lucide-react";
+import { ArrowLeft, Boxes, PawPrint, Plus, Printer, Search, Settings, Tags, Trash2, UsersRound, X } from "lucide-react";
 import {
   addInventoryCategoryAction,
   addLinkedPracticeAction,
@@ -217,6 +217,7 @@ export function ManagementDrawer({
   catalogImportSummary?: string;
 }) {
   const [patientQuery, setPatientQuery] = useState("");
+  const [stockSearch, setStockSearch] = useState("");
   const [stockTab, setStockTab] = useState<"receive" | "count" | "catalog">("receive");
   const [catalogType, setCatalogType] = useState<"medication" | "product" | "service">("product");
   const [editingItem, setEditingItem] = useState<PosItem | null>(null);
@@ -268,6 +269,15 @@ export function ManagementDrawer({
     const query = patientQuery.trim().toLowerCase();
     return query ? patients.filter((patient) => `${patient.name} ${patient.label}`.toLowerCase().includes(query)) : patients;
   }, [patientQuery, patients]);
+  const filteredStockItems = useMemo(() => {
+    const stockItems = items.filter((item) => item.itemType !== "SERVICE");
+    const query = stockSearch.trim().toLowerCase();
+    return query
+      ? stockItems.filter((item) => [
+        item.name, item.detail, item.category, item.sku, item.barcode, item.brand, ...(item.searchTags ?? []),
+      ].some((value) => value?.toLowerCase().includes(query)))
+      : stockItems;
+  }, [items, stockSearch]);
   const completedSales = dailySales.filter((sale) => sale.status === "COMPLETED");
   const salesSymbol = settings?.currencySymbol ?? "$";
   useEffect(() => {
@@ -439,8 +449,18 @@ export function ManagementDrawer({
               </div>
               {stockTab === "receive" ? (
                 <>
+                  <label className="management-filter">
+                    <Search size={17} aria-hidden="true" />
+                    <input
+                      type="search"
+                      value={stockSearch}
+                      onChange={(event) => setStockSearch(event.target.value)}
+                      placeholder="Search products and medicines"
+                      aria-label="Search stock items"
+                    />
+                  </label>
                   <div className="management-list">
-                    {items.filter((item) => item.itemType !== "SERVICE").map((item) => (
+                    {filteredStockItems.map((item) => (
                       <div className="management-row" key={item.key}>
                         <span><strong>{item.name}</strong><small>{item.detail || item.category}</small></span>
                         <span className="management-row-actions">
@@ -453,7 +473,9 @@ export function ManagementDrawer({
                         </span>
                       </div>
                     ))}
-                    {!items.some((item) => item.itemType !== "SERVICE") ? <p className="management-empty">No stock items in the catalogue yet.</p> : null}
+                    {!items.some((item) => item.itemType !== "SERVICE")
+                      ? <p className="management-empty">No stock items in the catalogue yet.</p>
+                      : !filteredStockItems.length ? <p className="management-empty">No stock items match your search.</p> : null}
                   </div>
                   <details className="management-form-disclosure">
                     <summary>Receive medicine or product stock</summary>
@@ -523,7 +545,7 @@ export function ManagementDrawer({
                       setCountBusy(false);
                     }
                   }}>
-                    <p className="management-empty">Choose the item or medicine batch, enter the physical count, and give a reason if it differs from the recorded quantity.</p>
+                    <p className="management-empty">Choose the item or medicine batch and enter the physical count. A reason is optional.</p>
                     <label className="field"><span>Item / batch</span><select value={countItem} onChange={(event) => {
                       const option = event.currentTarget.selectedOptions[0];
                       setCountItem(event.target.value);
@@ -538,7 +560,7 @@ export function ManagementDrawer({
                       )))}
                     </select></label>
                     <label className="field"><span>Physical quantity</span><input name="actual" type="number" min="0" step="any" value={countActual} onChange={(event) => setCountActual(event.target.value)} required /></label>
-                    <label className="field"><span>Reason for variance</span><input name="reason" placeholder="Required only when count differs" /></label>
+                    <label className="field"><span>Reason for variance (optional)</span><input name="reason" placeholder="Optional context" /></label>
                     {countError ? <p className="management-inline-error" role="alert">{countError}</p> : null}
                     {countSaved ? <p className="management-inline-success" role="status">{countSaved}</p> : null}
                     <button className="btn btn-primary" type="submit" disabled={countBusy}>{countBusy ? "Saving count..." : "Save stock count"}</button>
@@ -635,13 +657,19 @@ export function ManagementDrawer({
                         <label className="field"><span>Reorder level</span><input name="reorderLevel" type="number" min="0" step="any" defaultValue={editingItem?.itemType === "PRODUCT" ? editingItem.reorderLevel : 0} required /></label>
                         <label className="field"><span>Supplier</span><select name="supplierId" defaultValue={editingItem?.itemType === "PRODUCT" ? editingItem.supplierId ?? "" : ""}><option value="">No supplier</option>{suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></label>
                       </div>
-                      {editingItem?.itemType === "PRODUCT" ? (
-                        <>
-                          <label className="field"><span>On-hand quantity</span><input name="stockOnHand" type="number" min="0" step="any" defaultValue={editingItem.stockOnHand ?? 0} required /></label>
-                          <label className="field"><span>Reason for stock change</span><input name="stockReason" placeholder="Required if the quantity changes" /></label>
-                          <p className="management-empty">The entered quantity is recorded as a stock adjustment.</p>
-                        </>
-                      ) : null}
+                      <label className="field">
+                        <span>{editingItem?.itemType === "PRODUCT" ? "On-hand quantity" : "Initial on-hand quantity"}</span>
+                        <input
+                          name="stockOnHand"
+                          type="number"
+                          min="0"
+                          step="any"
+                          defaultValue={editingItem?.itemType === "PRODUCT" ? editingItem.stockOnHand ?? 0 : 0}
+                          required
+                        />
+                      </label>
+                      <label className="field"><span>Reason for stock change (optional)</span><input name="stockReason" placeholder="Optional context" /></label>
+                      <p className="management-empty">The entered quantity is recorded as a stock adjustment.</p>
                       <div className="management-product-actions">
                         <button className="btn btn-primary" type="submit" disabled={!categories.length}>{editingItem?.itemType === "PRODUCT" ? "Save stock item" : "Add stock item"}</button>
                         {editingItem?.itemType === "PRODUCT" ? (

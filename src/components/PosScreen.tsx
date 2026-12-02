@@ -56,11 +56,14 @@ type CartLine = {
   itemId: string;
   batchId?: string;
   name: string;
+  printName?: string | null;
   price: number;
+  priceOverride?: number;
   quantity: number;
   max?: number;
   taxable?: boolean;
   pricingTiers?: PriceTier[];
+  isTreatmentItem?: boolean;
 };
 
 function roundMoney(value: number) {
@@ -79,6 +82,17 @@ function priceForQuantity(tiers: PriceTier[] | undefined, quantity: number, fall
   }
   if (remaining > 0) throw new Error("Not enough priced stock is available. Refresh inventory and try again.");
   return roundMoney(total);
+}
+
+function cartLineTotal(line: CartLine) {
+  return line.priceOverride == null
+    ? priceForQuantity(line.pricingTiers, line.quantity, line.price)
+    : roundMoney(line.priceOverride * line.quantity);
+}
+
+function isInjectionItem(item: Item) {
+  return (item.itemType === "MEDICATION" || item.itemType === "PRODUCT") &&
+    [item.name, item.printName ?? ""].some((name) => name.trim().toUpperCase().startsWith("INJ-"));
 }
 
 function normalizeCatalogText(value: string) {
@@ -222,6 +236,7 @@ export function PosScreen({
   const [clientPickerOpen, setClientPickerOpen] = useState(false);
   const [clientPickerQuery, setClientPickerQuery] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
+  const [treatmentPriceDraft, setTreatmentPriceDraft] = useState("");
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
   const [patientNotesOpen, setPatientNotesOpen] = useState(false);
@@ -459,12 +474,64 @@ export function PosScreen({
     });
   }
 
-  const subtotal = roundMoney(cart.reduce(
-    (sum, line) => sum + priceForQuantity(line.pricingTiers, line.quantity, line.price),
-    0,
-  ));
+  const treatmentLines = cart.filter((line) => line.isTreatmentItem);
+  const treatmentCatalogItems = new Set(treatmentLines.map((line) => `${line.itemType}:${line.itemId}`));
+  const hasConsultation = cart.some((line) =>
+    (line.itemType === "SERVICE" || line.itemType === "CUSTOM") &&
+    /\bconsultation\b/i.test(`${line.name} ${line.printName ?? ""}`),
+  );
+  const canAdjustTreatment = Boolean(canCustom && hasConsultation && treatmentCatalogItems.size > 1);
+  const treatmentTotal = roundMoney(treatmentLines.reduce((sum, line) => sum + cartLineTotal(line), 0));
+
+  useEffect(() => {
+    setTreatmentPriceDraft(treatmentTotal.toFixed(2));
+  }, [treatmentTotal]);
+
+  useEffect(() => {
+    if (canAdjustTreatment || !cart.some((line) => line.priceOverride != null)) return;
+    setCart((lines) => lines.map((line) => ({ ...line, priceOverride: undefined })));
+  }, [canAdjustTreatment, cart]);
+
+  function applyTreatmentTotal() {
+    if (!treatmentPriceDraft.trim()) {
+      setSaleError("Enter a Treatment total.");
+      return;
+    }
+    const requestedTotal = Number(treatmentPriceDraft);
+    if (!Number.isFinite(requestedTotal) || requestedTotal < 0) {
+      setSaleError("Enter a valid Treatment total.");
+      return;
+    }
+
+    const targetCents = Math.round(requestedTotal * 100);
+    const weights = treatmentLines.map((line) => Math.round(
+      priceForQuantity(line.pricingTiers, line.quantity, line.price) * 100,
+    ));
+    const weightTotal = weights.reduce((sum, weight) => sum + weight, 0);
+    const allocationWeights = weightTotal > 0
+      ? weights
+      : treatmentLines.map((line) => line.quantity);
+    const allocationWeightTotal = allocationWeights.reduce((sum, weight) => sum + weight, 0);
+    let remainingCents = targetCents;
+    const allocations = treatmentLines.map((line, index) => {
+      const cents = index === treatmentLines.length - 1
+        ? remainingCents
+        : Math.floor(targetCents * allocationWeights[index] / allocationWeightTotal);
+      remainingCents -= cents;
+      return { key: line.key, priceOverride: cents / 100 / line.quantity };
+    });
+
+    setCart((lines) => lines.map((line) => {
+      const allocation = allocations.find((entry) => entry.key === line.key);
+      return allocation ? { ...line, priceOverride: allocation.priceOverride } : line;
+    }));
+    setSaleError("");
+    setSaleMessage("");
+  }
+
+  const subtotal = roundMoney(cart.reduce((sum, line) => sum + cartLineTotal(line), 0));
   const tax = roundMoney(cart.reduce(
-    (sum, line) => sum + (line.taxable ? priceForQuantity(line.pricingTiers, line.quantity, line.price) * taxRate : 0),
+    (sum, line) => sum + (line.taxable ? cartLineTotal(line) * taxRate : 0),
     0,
   ));
   const total = roundMoney(subtotal + tax);
@@ -510,6 +577,7 @@ export function PosScreen({
           quantity: line.quantity,
           name: line.itemType === "CUSTOM" ? line.name : undefined,
           unitPrice: line.itemType === "CUSTOM" ? line.price : undefined,
+          unitPriceOverride: line.priceOverride,
         })),
       });
     } catch (checkoutError) {
@@ -617,6 +685,7 @@ export function PosScreen({
             quantity: 1,
             max: batch.onHand,
             pricingTiers,
+            isTreatmentItem: isInjectionItem(item),
           },
         ];
       });
@@ -651,6 +720,7 @@ export function PosScreen({
           key: item.key, itemType: item.itemType, itemId: item.itemId, name: item.name,
           price: pricingTiers?.length ? priceForQuantity(pricingTiers, 1, item.price) : item.price,
           quantity: 1, max, pricingTiers,
+          isTreatmentItem: isInjectionItem(item),
         }];
       });
       if (!fromNote) trackSearchSelection(item);
@@ -661,7 +731,7 @@ export function PosScreen({
       if (existing) return lines.map((line) => (line.key === item.key ? { ...line, quantity: line.quantity + 1 } : line));
       return [...lines, {
         key: item.key, itemType: item.itemType, itemId: item.itemId, name: item.name,
-        price: item.price, quantity: 1, taxable: item.taxable,
+        printName: item.printName, price: item.price, quantity: 1, taxable: item.taxable,
       }];
     });
     if (!fromNote) trackSearchSelection(item);
@@ -1086,12 +1156,13 @@ export function PosScreen({
                         <span className="cart-line-icon"><Icon size={17} aria-hidden="true" /></span>
                         <span className="cart-line-copy">
                           <span className="row-title">{line.name}</span>
-                          <span className="row-meta">{kind} · {formatMoney(line.price, symbol)} each</span>
+                          <span className="row-meta">
+                            {line.priceOverride == null
+                              ? `${kind} · ${formatMoney(line.price, symbol)} each`
+                              : `${kind} · Treatment bundle price`}
+                          </span>
                         </span>
-                        <strong className="cart-line-total">{formatMoney(
-                          priceForQuantity(line.pricingTiers, line.quantity, line.price),
-                          symbol,
-                        )}</strong>
+                        <strong className="cart-line-total">{formatMoney(cartLineTotal(line), symbol)}</strong>
                       </div>
                       <span className="stepper">
                         <button type="button" aria-label={`Decrease ${line.name}`} onClick={() => changeQty(line.key, line.quantity - 1)}>−</button>
@@ -1102,6 +1173,26 @@ export function PosScreen({
                   );
                 }) : <p className="pos-cart-empty">Your order is empty.</p>}
               </div>
+              {canAdjustTreatment ? (
+                <div className="pos-treatment-adjust">
+                  <div>
+                    <strong>Treatment bundle</strong>
+                    <small>Adjust the combined price for the injection items.</small>
+                  </div>
+                  <label>
+                    <span>Treatment total</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={treatmentPriceDraft}
+                      onChange={(event) => setTreatmentPriceDraft(event.target.value)}
+                      aria-label="Treatment total"
+                    />
+                  </label>
+                  <button type="button" className="btn btn-primary" onClick={applyTreatmentTotal}>Apply</button>
+                </div>
+              ) : null}
               <div className="pos-payment-details">
                 <div className="seg pos-payment-methods" aria-label="Payment method">
                   {methods.map((item) => (

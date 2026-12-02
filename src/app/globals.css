@@ -657,6 +657,29 @@ table.data th { font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppe
   border-radius: 11px;
   background: white;
 }
+.management-filter {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  margin: 0 0 12px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: white;
+  color: #78837a;
+}
+.management-filter input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.82rem;
+}
 .management-row {
   display: flex;
   align-items: center;
@@ -1498,6 +1521,24 @@ a.management-row:hover { background: #f6faf5; }
 .cart-line .stepper { grid-column: 2; justify-self: end; gap: 7px; }
 .cart-line .stepper button { width: 30px; height: 30px; border-color: #dfe7dd; border-radius: 7px; background: white; color: #365c40; font-size: 1rem; }
 .cart-line .stepper b { min-width: 1rem; color: #415448; font-size: 0.78rem; }
+.pos-treatment-adjust {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  align-items: end;
+  margin: 0 0 12px;
+  padding: 11px 12px;
+  border: 1px solid #dfe9dc;
+  border-radius: 9px;
+  background: #f5f9f3;
+}
+.pos-treatment-adjust > div { grid-column: 1 / -1; display: grid; gap: 3px; }
+.pos-treatment-adjust > div strong { color: #2d4633; font-size: 0.82rem; }
+.pos-treatment-adjust > div small { color: #78837a; font-size: 0.69rem; }
+.pos-treatment-adjust label { display: grid; gap: 4px; min-width: 0; }
+.pos-treatment-adjust label span { color: #69766c; font-size: 0.7rem; font-weight: 700; }
+.pos-treatment-adjust input { width: 100%; min-width: 0; min-height: 38px; padding: 0 9px; border: 1px solid #dce5da; border-radius: 7px; background: white; color: var(--ink); font: inherit; }
+.pos-treatment-adjust .btn { min-height: 38px; padding: 0 14px; }
 
 @media (min-width: 960px) {
   .shell { display: grid; grid-template-columns: 108px 1fr; }

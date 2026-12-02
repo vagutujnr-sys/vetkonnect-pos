@@ -7,6 +7,8 @@ import { commitSale, type Actor, type SaleLine } from "./commerce";
 import { nextSequence, patientNumber, prescriptionNumber } from "./numbers";
 import { quantityOnHand } from "./stock";
 
+type DirectSaleLine = SaleLine & { printName?: string | null };
+
 type Owner = {
   id: string;
   fullName: string;
@@ -557,35 +559,86 @@ export async function createPrescription(actor: Actor, input: {
 }
 
 export async function buildDirectSaleLines(
-  lines: { itemType: "SERVICE" | "MEDICATION" | "PRODUCT"; itemId: string; batchId?: string | null; quantity: number }[],
+  lines: {
+    itemType: "SERVICE" | "MEDICATION" | "PRODUCT";
+    itemId: string;
+    batchId?: string | null;
+    quantity: number;
+    unitPriceOverride?: number;
+  }[],
 ) {
   const session = await getSession();
   if (!session) throw new Error("Sign in to create a sale.");
-  const resolved: SaleLine[] = [];
+  const resolved: DirectSaleLine[] = [];
+  function addResolvedLine(line: DirectSaleLine, unitPriceOverride?: number) {
+    if (unitPriceOverride == null) {
+      resolved.push(line);
+      return;
+    }
+    if (!Number.isFinite(unitPriceOverride) || unitPriceOverride < 0) {
+      throw new Error("Treatment item prices must be valid non-negative amounts.");
+    }
+    if (!Number.isInteger(line.quantity) || line.quantity <= 0) {
+      throw new Error("Treatment item quantities must be whole units to adjust the bundle price.");
+    }
+
+    const totalCents = Math.round(unitPriceOverride * line.quantity * 100);
+    const lowerUnitCents = Math.floor(totalCents / line.quantity);
+    const higherUnitQuantity = totalCents - lowerUnitCents * line.quantity;
+    if (higherUnitQuantity > 0) {
+      resolved.push({
+        ...line,
+        quantity: higherUnitQuantity,
+        unitPrice: (lowerUnitCents + 1) / 100,
+        useLotPrice: false,
+      });
+    }
+    const lowerUnitQuantity = line.quantity - higherUnitQuantity;
+    if (lowerUnitQuantity > 0) {
+      resolved.push({
+        ...line,
+        quantity: lowerUnitQuantity,
+        unitPrice: lowerUnitCents / 100,
+        useLotPrice: false,
+      });
+    }
+  }
+
   for (const line of lines) {
     if (line.itemType === "SERVICE") {
-      const service = await findRow<{ id: string; name: string; price: number; active: boolean }>("services", session.organizationId, line.itemId);
+      const service = await findRow<{ id: string; name: string; printName: string | null; price: number; active: boolean }>("services", session.organizationId, line.itemId);
       if (!service || !service.active) throw new Error("A service is no longer available.");
-      resolved.push({ itemType: "SERVICE", itemId: service.id, name: service.name, quantity: line.quantity, unitPrice: service.price });
+      if (line.unitPriceOverride != null) throw new Error("Only injection items in a Treatment bundle can have adjusted prices.");
+      addResolvedLine({ itemType: "SERVICE", itemId: service.id, name: service.name, printName: service.printName, quantity: line.quantity, unitPrice: service.price });
     } else if (line.itemType === "MEDICATION") {
       if (!line.batchId) throw new Error("Choose a medicine batch.");
       const [medication, batch] = await Promise.all([
-        findRow<{ id: string; name: string; sellingPrice: number; active: boolean }>("medications", session.organizationId, line.itemId),
+        findRow<{ id: string; name: string; printName: string | null; sellingPrice: number; active: boolean }>("medications", session.organizationId, line.itemId),
         findRow<{ id: string; medicationId: string; batchNumber: string }>("medication_batches", session.organizationId, line.batchId),
       ]);
       if (!medication?.active || !batch || batch.medicationId !== medication.id) throw new Error("Choose a medicine batch.");
-      resolved.push({
+      const saleLine: DirectSaleLine = {
         itemType: "MEDICATION", itemId: medication.id, batchId: batch.id,
-        name: `${medication.name} · ${batch.batchNumber}`, quantity: line.quantity,
+        name: `${medication.name} · ${batch.batchNumber}`, printName: medication.printName, quantity: line.quantity,
         unitPrice: medication.sellingPrice, useLotPrice: true,
-      });
+      };
+      if (line.unitPriceOverride != null &&
+        ![medication.name, medication.printName ?? ""].some((name) => name.trim().toUpperCase().startsWith("INJ-"))) {
+        throw new Error("Only INJ- items in a Treatment bundle can have adjusted prices.");
+      }
+      addResolvedLine(saleLine, line.unitPriceOverride);
     } else {
-      const product = await findRow<{ id: string; name: string; sellingPrice: number; active: boolean }>("products", session.organizationId, line.itemId);
+      const product = await findRow<{ id: string; name: string; printName: string | null; sellingPrice: number; active: boolean }>("products", session.organizationId, line.itemId);
       if (!product || !product.active) throw new Error("A product is no longer available.");
-      resolved.push({
-        itemType: "PRODUCT", itemId: product.id, name: product.name, quantity: line.quantity,
+      const saleLine: DirectSaleLine = {
+        itemType: "PRODUCT", itemId: product.id, name: product.name, printName: product.printName, quantity: line.quantity,
         unitPrice: product.sellingPrice, useLotPrice: true,
-      });
+      };
+      if (line.unitPriceOverride != null &&
+        ![product.name, product.printName ?? ""].some((name) => name.trim().toUpperCase().startsWith("INJ-"))) {
+        throw new Error("Only INJ- items in a Treatment bundle can have adjusted prices.");
+      }
+      addResolvedLine(saleLine, line.unitPriceOverride);
     }
   }
   return resolved;
