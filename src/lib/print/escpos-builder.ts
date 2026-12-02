@@ -8,7 +8,7 @@ export type EscPosReceipt = {
   issuedAt: string;
   clientName: string;
   patientName: string;
-  items: { name: string; quantity: number; total: string }[];
+  items: { name: string; quantity: number; total: string; showQuantity?: boolean }[];
   total: string;
   paymentMethod: string;
   amountPaid: string;
@@ -172,7 +172,7 @@ export async function buildReceipt(receipt: EscPosReceipt, config: PrinterConfig
   if (receipt.patientName) builder.wrapped(`Patient: ${receipt.patientName}`);
   builder.separator();
   for (const item of receipt.items) {
-    builder.wrapped(`${item.quantity} x ${item.name}`);
+    builder.wrapped(item.showQuantity === false ? item.name : `${item.quantity} x ${item.name}`);
     const amount = item.total.slice(0, WIDTH);
     builder.line(amount.padStart(WIDTH));
   }

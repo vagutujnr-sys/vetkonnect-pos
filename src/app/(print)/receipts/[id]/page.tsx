@@ -8,6 +8,7 @@ import { getClinicSettings } from "@/lib/clinic";
 import { getSession } from "@/lib/session";
 import { fromDatabase, supabaseAdmin, throwDatabaseError } from "@/lib/supabase-admin";
 import { getPrinterStorageKey } from "@/lib/print/printer-types";
+import { receiptDisplayItems } from "@/lib/print/receipt-items";
 
 export default async function ReceiptPage({
   params,
@@ -39,7 +40,7 @@ export default async function ReceiptPage({
   ]);
   for (const result of [itemsResult, paymentsResult, staffResult, patientResult, currentUserResult]) throwDatabaseError(result.error);
   const items = fromDatabase<{
-    id: string; name: string; printName: string | null; quantity: number; lineTotal: number;
+    id: string; itemType: string; itemId: string | null; name: string; printName: string | null; quantity: number; lineTotal: number;
   }[]>(itemsResult.data ?? []);
   const payments = fromDatabase<{ method: string; received: number | null; changeGiven: number | null; reference: string | null }[]>(paymentsResult.data ?? []);
   const staff = staffResult.data ? fromDatabase<{ name: string }>(staffResult.data) : null;
@@ -53,10 +54,7 @@ export default async function ReceiptPage({
   const symbol = settings?.currencySymbol ?? "$";
   const payment = payments[0];
   const a4 = query.format === "a4";
-  const receiptItems = items.map((item) => ({
-    ...item,
-    name: item.printName?.trim() || item.name,
-  }));
+  const receiptItems = receiptDisplayItems(items);
   const receipt = {
     clinicName: settings?.clinicName ?? "VetKonnect POS",
     address: settings?.address ?? "",
@@ -69,6 +67,7 @@ export default async function ReceiptPage({
       name: item.name,
       quantity: item.quantity,
       total: formatMoney(item.lineTotal, symbol),
+      showQuantity: item.showQuantity,
     })),
     total: formatMoney(sale.total, symbol),
     paymentMethod: payment?.method ?? "",
@@ -116,7 +115,7 @@ export default async function ReceiptPage({
         <hr />
         {receiptItems.map((item) => (
           <div className="split" key={item.id}>
-            <span>{item.name} × {item.quantity}</span>
+            <span>{item.name}{item.showQuantity === false ? "" : ` × ${item.quantity}`}</span>
             <span>{item.lineTotal === 0 ? "" : formatMoney(item.lineTotal, symbol)}</span>
           </div>
         ))}
