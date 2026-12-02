@@ -230,6 +230,8 @@ export function PosScreen({
   const [patientAudioPending, setPatientAudioPending] = useState(false);
   const [patientNoteError, setPatientNoteError] = useState("");
   const [patientNoteText, setPatientNoteText] = useState("");
+  const [patientChargeName, setPatientChargeName] = useState("");
+  const [patientChargePrice, setPatientChargePrice] = useState("");
   const [method, setMethod] = useState(methods.includes("Cash") ? "Cash" : methods.find((item) => item !== "VKWallet") ?? "Cash");
   const [received, setReceived] = useState("");
   const [reference, setReference] = useState("");
@@ -700,6 +702,15 @@ export function PosScreen({
       setPatientNoteError("Select a patient first.");
       return;
     }
+    const chargePrice = patientChargePrice.trim() ? Number(patientChargePrice) : null;
+    if (chargePrice !== null && (!Number.isFinite(chargePrice) || chargePrice < 0)) {
+      setPatientNoteError("Enter a valid optional charge price.");
+      return;
+    }
+    if (chargePrice !== null && !patientChargeName.trim()) {
+      setPatientNoteError("Name the optional POS charge.");
+      return;
+    }
     setPatientNoteBusy(true);
     setPatientNoteError("");
     try {
@@ -711,7 +722,23 @@ export function PosScreen({
         setPatientNoteError(result.error);
         return;
       }
+      if (chargePrice !== null) {
+        setCart((lines) => [
+          ...lines,
+          {
+            key: `patient-note-charge-${result.noteId}`,
+            itemType: "CUSTOM",
+            itemId: "",
+            name: patientChargeName.trim(),
+            price: chargePrice,
+            quantity: 1,
+          },
+        ]);
+        setCartDrawerOpen(true);
+      }
       setPatientNoteText("");
+      setPatientChargeName("");
+      setPatientChargePrice("");
       setPatientNotesOpen(false);
     } catch (saveError) {
       setPatientNoteError(saveError instanceof Error ? saveError.message : "Could not save the patient note.");
@@ -1188,6 +1215,11 @@ export function PosScreen({
             ) : patientNoteText.trim() ? (
               <p className="sub">No exact in-stock medication or product names matched this note. Search the catalog manually if needed.</p>
             ) : null}
+            <details className="pos-note-charge">
+              <summary>Optional POS charge</summary>
+              <label className="field"><span>Charge name</span><input value={patientChargeName} onChange={(event) => setPatientChargeName(event.target.value)} /></label>
+              <label className="field"><span>Price</span><input type="number" inputMode="decimal" min="0" step="0.01" value={patientChargePrice} onChange={(event) => setPatientChargePrice(event.target.value)} /></label>
+            </details>
             <Link className="receipt-format-link" href={`/prescriptions/new?patientId=${patientId}`} target="_blank">Create a formal prescription</Link>
             {patientAudioPending ? <p className="sub">Save or discard the recording before submitting this note.</p> : null}
             <button
